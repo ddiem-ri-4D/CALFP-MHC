@@ -11,7 +11,7 @@ where P(i) = other samples in the batch sharing i's binder/non-binder label,
 A(i) = all other samples in the batch, tau = temperature (0.07, per Methods).
 
 z is assumed already L2-normalized (unit hypersphere) — the projection
-head in presentation_model.py / affinity_model.py should normalize its
+head in presentation_model.py or paper_model.py should normalize its
 output before passing it here.
 """
 

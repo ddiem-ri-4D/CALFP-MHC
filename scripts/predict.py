@@ -3,15 +3,15 @@ predict.py
 ----------
 CALFP-MHC  —  Inference entry point
 
-Runs a 5-fold ensemble of pre-trained CALFP_PS (presentation score) and
-optionally CALFP_BA (binding affinity) models to score peptide–MHC pairs.
+Runs an ensemble of pre-trained CALFP-MHC checkpoints to score peptide–MHC
+pairs through the presentation head, and optionally the affinity head.
 
 Usage
 -----
-Basic (presentation score only):
+Presentation only:
     python predict.py --input peptides.csv --output results.csv
 
-With binding affinity:
+Both heads:
     python predict.py --input peptides.csv --output results.csv --BA True
 
 GPU inference:
@@ -29,8 +29,7 @@ Output format
 -------------
 CSV with original columns plus:
     presentation_score  — probability of MHC surface display (> 0.5 = presented)
-    affinity_score      — rescaled IC50 score (> 0.5 ≈ IC50 < 500 nM)
-                          [only when --BA True]
+    affinity_score      — rescaled IC50 / %Rank target (with --BA True)
 """
 
 import os as _os
@@ -47,7 +46,9 @@ from tqdm import tqdm
 
 from calfp.models.presentation_model import CALFP_PS
 from calfp.models.affinity_model import CALFP_BA
-from calfp.data.data_utils import load_input, run_presentation_inference, run_affinity_inference
+from calfp.models.paper_model import PaperCALFP
+from calfp.data.data_utils import (load_input, run_presentation_inference,
+                                   run_affinity_inference)
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
@@ -57,7 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog='predict.py',
         description=(
             'CALFP-MHC: predict peptide–MHC presentation probability '
-            'and binding affinity for HLA class I and class II.'
+            'for HLA class I and class II.'
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -71,8 +72,34 @@ def build_parser() -> argparse.ArgumentParser:
         '--gpu', default='False', metavar='BOOL',
         help='Use GPU for inference: True or False  (default: False).')
     p.add_argument(
-        '--BA', default='True', metavar='BOOL',
-        help='Also predict binding affinity: True or False  (default: True).')
+        '--params_dir', default=None, metavar='DIR',
+        help='Directory holding the checkpoints (default: <repo>/params).')
+    p.add_argument(
+        '--tag', default='', metavar='STR',
+        help="Checkpoint filename suffix, e.g. --tag demo loads el_fold0_demo.params.")
+    p.add_argument(
+        '--BA', default='False', metavar='BOOL',
+        help='Also run the affinity head: True or False (default: False). '
+             'Needs paper_ba_fold*.params, or ba_fold*.params for crossattn.')
+    p.add_argument(
+        '--arch', default='paper', choices=['paper', 'crossattn'],
+        help="'paper' selects the architecture specified by the equations in "
+             "Methods, loading paper_fold*.params; 'crossattn' selects the "
+             "cross-attention architecture in encoder.py, loading "
+             "el_fold*.params.")
+    p.add_argument(
+        '--no_positional', action='store_true',
+        help='Must match the checkpoint (ablation variants trained without PE).')
+    p.add_argument(
+        '--no_selfattn', action='store_true',
+        help='Must match the checkpoint.')
+    p.add_argument(
+        '--no_crossattn', action='store_true',
+        help='Must match the checkpoint.')
+    p.add_argument(
+        '--folds', default=None, metavar='LIST',
+        help='Comma-separated fold indices to ensemble, e.g. "0" or "0,1,2,3,4". '
+             'Default: every fold found in --params_dir.')
     return p
 
 
@@ -82,9 +109,64 @@ def _str_to_bool(s: str) -> bool:
     return s.strip().lower() in ('true', '1', 'yes')
 
 
+def _resolve_folds(params_dir: str, prefix: str, tag: str, folds_arg):
+    """Work out which fold checkpoints are actually present."""
+    suffix = f'_{tag}' if tag else ''
+    if folds_arg:
+        folds = [int(x) for x in str(folds_arg).split(',') if x.strip() != '']
+    else:
+        folds = [f for f in range(10)
+                 if os.path.isfile(os.path.join(
+                     params_dir, f'{prefix}_fold{f}{suffix}.params'))]
+    paths = []
+    for f in folds:
+        pth = os.path.join(params_dir, f'{prefix}_fold{f}{suffix}.params')
+        if not os.path.isfile(pth):
+            print(f'[ERROR] Checkpoint not found: {pth}', file=sys.stderr)
+            sys.exit(1)
+        paths.append(pth)
+    if not paths:
+        print(
+            f'[ERROR] No {prefix}_fold*{suffix}.params found in "{params_dir}". '
+            f'Train one first, e.g.:\n'
+            f'  python scripts/train_presentation.py --train_csv train.csv '
+            f'--val_csv val.csv --output_dir {params_dir} --fold 0',
+            file=sys.stderr)
+        sys.exit(1)
+    return paths
+
+
+def _load_paper(params_path, device):
+    ckpt = torch.load(params_path, map_location=device, weights_only=False)
+    cfg = ckpt.get('config', {}) if isinstance(ckpt, dict) else {}
+    state = ckpt['state_dict'] if isinstance(ckpt, dict) and 'state_dict' in ckpt else ckpt
+    net = PaperCALFP(**cfg)
+    net.load_state_dict(state)
+    return net.to(device).eval()
+
+
+@torch.no_grad()
+def _paper_affinity(net, loader, device) -> np.ndarray:
+    """Scalar output of the affinity head."""
+    out = []
+    for pep, mhc in loader:
+        out.append(net.forward_affinity(pep.to(device), mhc.to(device)).cpu())
+    return torch.cat(out).numpy().astype(np.float32)
+
+
+@torch.no_grad()
+def _paper_inference(net, loader, device) -> np.ndarray:
+    """PaperCALFP returns a single logit, so apply sigmoid rather than a
+    two-class softmax."""
+    out = []
+    for pep, mhc in loader:
+        out.append(torch.sigmoid(net(pep.to(device), mhc.to(device))).cpu())
+    return torch.cat(out).numpy().astype(np.float32)
+
+
 def _load_model(model_cls, params_path: str,
-                device: torch.device) -> torch.nn.Module:
-    net = model_cls()
+                device: torch.device, **model_kw) -> torch.nn.Module:
+    net = model_cls(**model_kw)
     try:
         net.load_state_dict(
             torch.load(params_path, map_location=device, weights_only=True))
@@ -92,10 +174,11 @@ def _load_model(model_cls, params_path: str,
         print(
             f'[ERROR] "{params_path}" does not match the current model '
             f'architecture (fingerprint input, fp_dim=4263). The .params '
-            f'files under params/ were trained on the old one-hot '
-            f'(vocab_size=21) architecture and are NOT compatible with '
-            f'this pipeline — the model must be retrained on fingerprint '
-            f'inputs before this script can be used.\nOriginal error: {exc}',
+            f'files under params/ belong to an earlier architecture and are '
+            f'NOT compatible with this pipeline — retrain before using this '
+            f'script.\n'
+            f'If this is an ablation checkpoint, pass the SAME flags used for '
+            f'training.\nOriginal error: {exc}',
             file=sys.stderr,
         )
         sys.exit(1)
@@ -109,11 +192,10 @@ def _load_model(model_cls, params_path: str,
 def main():
     args   = build_parser().parse_args()
     device = torch.device('cuda' if _str_to_bool(args.gpu) else 'cpu')
-    run_ba = _str_to_bool(args.BA)
 
     repo_root    = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
     hla_lib_path = os.path.join(repo_root, 'resources', 'HLA_library.csv')
-    params_dir   = os.path.join(repo_root, 'params')
+    params_dir   = args.params_dir or os.path.join(repo_root, 'params')
     log_path     = os.path.join(os.getcwd(), 'error.log')
 
     if not os.path.isfile(args.input):
@@ -124,25 +206,43 @@ def main():
     df, loader = load_input(args.input, hla_lib_path, log_path)
 
     # ── Presentation score  (5-fold ensemble) ─────────────────────────────
-    print(f'\nPredicting presentation scores  [device: {device}]')
+    run_ba = _str_to_bool(args.BA)
+    prefix = 'paper_el' if args.arch == 'paper' else 'el'
+    ps_paths = _resolve_folds(params_dir, prefix, args.tag, args.folds)
+    print(f'\nPredicting presentation scores  [device: {device}, '
+          f'{len(ps_paths)}-fold ensemble]')
     ps_scores = np.zeros(len(df), dtype=np.float32)
-    for fold in tqdm(range(5), desc='PS folds', unit='fold'):
-        params_path = os.path.join(params_dir, f'el_fold{fold}.params')
-        net = _load_model(CALFP_PS, params_path, device)
-        ps_scores += run_presentation_inference(net, loader, device)
-    df['presentation_score'] = ps_scores / 5
-
-    # ── Binding affinity  (5-fold ensemble, optional) ─────────────────────
-    if run_ba:
-        print(f'\nPredicting binding affinity scores  [device: {device}]')
-        ba_scores = np.zeros(len(df), dtype=np.float32)
-        for fold in tqdm(range(5), desc='BA folds', unit='fold'):
-            params_path = os.path.join(params_dir, f'ba_fold{fold}.params')
-            net = _load_model(CALFP_BA, params_path, device)
-            ba_scores += run_affinity_inference(net, loader, device)
-        df['affinity_score'] = ba_scores / 5
+    if args.arch == 'paper':
+        for params_path in tqdm(ps_paths, desc='PS folds', unit='fold'):
+            ps_scores += _paper_inference(_load_paper(params_path, device),
+                                          loader, device)
+    else:
+        model_kw = dict(
+            use_positional=not args.no_positional,
+            use_selfattn=not args.no_selfattn,
+            use_crossattn=not args.no_crossattn,
+        )
+        for params_path in tqdm(ps_paths, desc='PS folds', unit='fold'):
+            net = _load_model(CALFP_PS, params_path, device, **model_kw)
+            ps_scores += run_presentation_inference(net, loader, device)
+    df['presentation_score'] = ps_scores / len(ps_paths)
 
     # ── Write output ───────────────────────────────────────────────────────
+    if run_ba:
+        ba_prefix = 'paper_ba' if args.arch == 'paper' else 'ba'
+        ba_paths = _resolve_folds(params_dir, ba_prefix, args.tag, args.folds)
+        print(f'\nPredicting affinity scores  [device: {device}, '
+              f'{len(ba_paths)}-fold ensemble]')
+        ba_scores = np.zeros(len(df), dtype=np.float32)
+        for params_path in tqdm(ba_paths, desc='BA folds', unit='fold'):
+            if args.arch == 'paper':
+                ba_scores += _paper_affinity(_load_paper(params_path, device),
+                                             loader, device)
+            else:
+                net = _load_model(CALFP_BA, params_path, device)
+                ba_scores += run_affinity_inference(net, loader, device)
+        df['affinity_score'] = ba_scores / len(ba_paths)
+
     out_cols = ['peptide', 'allele', 'presentation_score']
     if run_ba:
         out_cols.append('affinity_score')

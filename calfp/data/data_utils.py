@@ -24,8 +24,8 @@ CSV (preferred), TSV, or Parquet with columns:
 
 Output columns added
 --------------------
-    presentation_score  — softmax probability of MHC surface display
-    affinity_score      — rescaled IC50 score  (if --BA True)
+    presentation_score  — probability of MHC surface display
+    affinity_score      — rescaled IC50 / %Rank target (with --BA True)
 """
 
 import logging
@@ -99,16 +99,16 @@ class PepMHCDataset(Dataset):
     tensors (LongTensor). The model converts indices → 4,263-dim
     fingerprint vectors internally via FingerprintResidueEncoder.
 
-    Storing indices (not the expanded fingerprints) keeps memory usage
-    the same as the old one-hot version — expansion to 4,263 dims happens
-    lazily per-batch inside the model's forward pass.
+    Storing indices (not the expanded fingerprints) keeps memory usage low —
+    expansion to 4,263 dims happens lazily per-batch inside the model's
+    forward pass.
     """
 
     def __init__(self, peptides: list[str], mhc_seqs: list[str]):
         self.pep = torch.stack(
-            [encode_sequence(p, PEP_MAX_LEN) for p in peptides])   # (N,25,21)
+            [encode_sequence(p, PEP_MAX_LEN) for p in peptides])    # (N, 25)
         self.mhc = torch.stack(
-            [encode_sequence(m, MHC_PSEUDO_LEN) for m in mhc_seqs])# (N,34,21)
+            [encode_sequence(m, MHC_PSEUDO_LEN) for m in mhc_seqs]) # (N, 34)
 
     def __len__(self) -> int:
         return len(self.pep)
@@ -227,10 +227,10 @@ def run_presentation_inference(
     """
     net.eval()
     probs_list = []
-    for pep_oh, mhc_oh in loader:
-        pep_oh = pep_oh.to(device)
-        mhc_oh = mhc_oh.to(device)
-        logits = net(pep_oh, mhc_oh)                      # (B, 2)
+    for pep_idx, mhc_idx in loader:
+        pep_idx = pep_idx.to(device)
+        mhc_idx = mhc_idx.to(device)
+        logits = net(pep_idx, mhc_idx)                    # (B, 2)
         p = F.softmax(logits, dim=1)[:, 1]                # (B,)
         probs_list.append(p.cpu())
     return torch.cat(probs_list).numpy().astype(np.float32)
@@ -243,16 +243,14 @@ def run_affinity_inference(
     device: torch.device,
 ) -> np.ndarray:
     """
-    Run a CALFP_BA model over *loader* and return affinity scores.
+    Run an affinity model over *loader* and return its scalar predictions.
 
     Returns:
         np.ndarray, shape (N,), dtype float32
     """
     net.eval()
     scores_list = []
-    for pep_oh, mhc_oh in loader:
-        pep_oh  = pep_oh.to(device)
-        mhc_oh  = mhc_oh.to(device)
-        scores  = net(pep_oh, mhc_oh)                     # (B,)
+    for pep_idx, mhc_idx in loader:
+        scores = net(pep_idx.to(device), mhc_idx.to(device))      # (B,)
         scores_list.append(scores.cpu())
     return torch.cat(scores_list).numpy().astype(np.float32)

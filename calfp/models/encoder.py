@@ -2,7 +2,7 @@
 encoder.py
 ----------
 Shared encoder backbone (Fig.1c–d), used identically by both CALFP_PS
-(presentation) and CALFP_BA (affinity) — matches Fig.1e "Shared Encoder
+(presentation) — matches the "Shared Encoder
 (pre-trained) → split heads": one encoder architecture/hyperparameter set,
 two independent task heads on top.
 
@@ -30,7 +30,7 @@ LayerNorm + residual
   ├─ mean-pool over sequence → g (B, model_dim)   [Stage-1 SupCon input]
   └─ flatten → (B, 25*model_dim)                  [Stage-2 task-head input]
 
-Hyperparameters (identical for both CALFP_PS and CALFP_BA — the
+Hyperparameters (the
 manuscript's "Training hyperparameters" section states one set of
 numbers and does not distinguish EL vs BA):
     model_dim (bottleneck)   256
@@ -175,7 +175,7 @@ class CALFPEncoder(nn.Module):
     """
     Shared encoder backbone (Fig.1e "Shared Encoder (pre-trained)").
     Used identically (same hyperparameters, same module structure) by both
-    CALFP_PS and CALFP_BA, so a Stage-1-pretrained encoder checkpoint can
+    CALFP_PS, so a Stage-1-pretrained encoder checkpoint can
     in principle be loaded into either downstream head.
 
     Output sequence length equals the peptide length (PEP_MAX_LEN), since
@@ -192,16 +192,22 @@ class CALFPEncoder(nn.Module):
         dropout: float = 0.2,
         pep_max_len: int = 25,
         mhc_len: int = 34,
+        use_positional: bool = True,        # ABLATION: additive sinusoidal PE
+        use_selfattn: bool = True,          # ABLATION: bottleneck transformer
+        use_crossattn: bool = True,         # ABLATION: pMHC interaction layer
     ):
         super().__init__()
         self.model_dim = model_dim
         self.pep_max_len = pep_max_len
+        self.use_selfattn = use_selfattn
+        self.use_crossattn = use_crossattn
 
         # Shared fingerprint+positional encoder for both peptide and MHC,
         # projecting FP_DIM(4263) -> model_dim(256) (Methods "Dimensionality
         # reduction": U0 = F*W_red).
         self.fp_encoder = FingerprintResidueEncoder(
-            project_dim=model_dim, max_len=max(pep_max_len, mhc_len))
+            project_dim=model_dim, max_len=max(pep_max_len, mhc_len),
+            use_positional=use_positional)
 
         # Fig.1c: Q=Peptide, K=V=MHC cross-attention interaction layer
         self.cross_attention = CrossAttentionBlock(model_dim, num_heads, dropout)
@@ -228,16 +234,22 @@ class CALFPEncoder(nn.Module):
         mhc_fp = self.fp_encoder(mhc)   # (B, 34, model_dim)
 
         # Fig.1c: Q=Peptide, K=V=MHC
-        x = self.cross_attention(pep_fp, mhc_fp)      # (B, 25, model_dim)
-        x = self.norm_interact(pep_fp + x)             # residual vs. peptide query stream
+        if self.use_crossattn:
+            x = self.cross_attention(pep_fp, mhc_fp)   # (B, 25, model_dim)
+            x = self.norm_interact(pep_fp + x)         # residual vs. peptide query stream
+        else:
+            # ABLATION: no interaction layer — peptide stream only, so the
+            # MHC pseudo-sequence contributes nothing (sanity-check control).
+            x = self.norm_interact(pep_fp)
 
         residual = x
         x = self.conv(x)
         x = self.norm(residual + x)
 
-        residual = x
-        x = self.selfattention(x)
-        x = self.norm(residual + x)
+        if self.use_selfattn:
+            residual = x
+            x = self.selfattention(x)
+            x = self.norm(residual + x)
 
         pooled = x.mean(dim=1)                          # (B, model_dim)
         flattened = x.reshape(x.shape[0], -1)            # (B, 25*model_dim)

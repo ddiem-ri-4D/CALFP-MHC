@@ -6,12 +6,17 @@ Amino-acid-level cheminformatics fingerprint encoding for CALFP-MHC.
 Each of the 20 standard amino acids (plus padding token X) is represented as a
 concatenated vector of four molecular fingerprint descriptors computed from
 its side-chain SMILES:
-    - MACCS keys          (166-bit)
+    - MACCS keys          (167-bit as returned by RDKit: 166 informative
+                           keys + unused bit 0)
     - ECFP radius-2       (1024-bit, Morgan r=2)
     - ECFP radius-3       (2048-bit, Morgan r=3)
     - RDKit path          (1024-bit)
 
-Concatenated fingerprint dimension per residue: 166 + 1024 + 2048 + 1024 = 4263
+Concatenated fingerprint dimension per residue:
+    167 + 1024 + 2048 + 1024 = 4263
+NOTE: RDKit's MACCSkeys.GenMACCSKeys() returns 167 bits (bit 0 is unused and
+always 0), not 166.  FP_DIM must therefore be 4263, which is what the rest of
+the pipeline and the manuscript report.
 
 The padding token X receives an all-zero fingerprint vector.
 
@@ -78,42 +83,55 @@ _TOKENS = ['A', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'K', 'L',
 
 AA_TO_IDX = {aa: i for i, aa in enumerate(_TOKENS)}
 
-FP_DIM = 166 + 1024 + 2048 + 1024   # = 4263
+MACCS_NBITS = 167   # RDKit returns 167 bits (bit 0 unused), not 166
+FP_DIM = MACCS_NBITS + 1024 + 2048 + 1024   # = 4263
 
 
 def _build_fingerprint_table() -> np.ndarray:
     """
     Build the (21, 4263) fingerprint lookup table.
-    Falls back to a random table if RDKit is not installed, so that the
-    module can be imported without RDKit for unit testing purposes.
+
+    RDKit is a hard requirement: if it is missing we raise instead of
+    silently substituting random vectors, which would produce meaningless
+    predictions with no visible error.
     """
     try:
         from rdkit import Chem
-        from rdkit.Chem import MACCSkeys, AllChem, RDKFingerprint
+        from rdkit.Chem import MACCSkeys, RDKFingerprint
         from rdkit.Chem.rdFingerprintGenerator import GetMorganGenerator
+    except ImportError as exc:                      # pragma: no cover
+        raise ImportError(
+            "RDKit is required to build the CALFP-MHC fingerprint table "
+            "(conda install -c conda-forge rdkit). Refusing to continue: "
+            "earlier versions silently fell back to random vectors, which "
+            "produces meaningless predictions."
+        ) from exc
 
-        mg2 = GetMorganGenerator(radius=2, fpSize=1024)
-        mg3 = GetMorganGenerator(radius=3, fpSize=2048)
+    mg2 = GetMorganGenerator(radius=2, fpSize=1024)
+    mg3 = GetMorganGenerator(radius=3, fpSize=2048)
 
-        table = np.zeros((21, FP_DIM), dtype=np.float32)
-        for aa, smi in _AA_SMILES.items():
-            if smi is None:
-                continue   # X → zero row
-            idx = AA_TO_IDX[aa]
-            mol = Chem.MolFromSmiles(smi)
-            maccs = np.array(MACCSkeys.GenMACCSKeys(mol), dtype=np.float32)
-            ecfp4 = np.array(mg2.GetFingerprintAsNumPy(mol), dtype=np.float32)
-            ecfp6 = np.array(mg3.GetFingerprintAsNumPy(mol), dtype=np.float32)
-            rdk  = np.array(RDKFingerprint(mol, fpSize=1024), dtype=np.float32)
-            table[idx] = np.concatenate([maccs, ecfp4, ecfp6, rdk])
-        return table
-
-    except ImportError:
-        # RDKit unavailable: use a fixed random seed table for reproducibility
-        rng = np.random.default_rng(seed=42)
-        table = rng.random((21, FP_DIM), dtype=np.float32)
-        table[-1] = 0.0   # padding row stays zero
-        return table
+    table = np.zeros((21, FP_DIM), dtype=np.float32)
+    for aa, smi in _AA_SMILES.items():
+        if smi is None:
+            continue                                # X -> zero row
+        idx = AA_TO_IDX[aa]
+        mol = Chem.MolFromSmiles(smi)
+        if mol is None:
+            raise ValueError(f"RDKit could not parse SMILES for residue {aa!r}: {smi}")
+        maccs = np.array(MACCSkeys.GenMACCSKeys(mol), dtype=np.float32)
+        ecfp4 = np.array(mg2.GetFingerprintAsNumPy(mol), dtype=np.float32)
+        ecfp6 = np.array(mg3.GetFingerprintAsNumPy(mol), dtype=np.float32)
+        rdk = np.array(RDKFingerprint(mol, fpSize=1024), dtype=np.float32)
+        vec = np.concatenate([maccs, ecfp4, ecfp6, rdk])
+        if vec.shape[0] != FP_DIM:                  # fail loudly, never broadcast
+            raise ValueError(
+                f"Fingerprint length mismatch for {aa!r}: got {vec.shape[0]}, "
+                f"expected FP_DIM={FP_DIM} "
+                f"(MACCS={maccs.shape[0]}, ECFP4={ecfp4.shape[0]}, "
+                f"ECFP6={ecfp6.shape[0]}, RDKit={rdk.shape[0]})."
+            )
+        table[idx] = vec
+    return table
 
 
 # Module-level constant: built once, shared across all instances
@@ -175,7 +193,8 @@ class FingerprintResidueEncoder(nn.Module):
     Output: (batch, seq_len, FP_DIM)
     """
 
-    def __init__(self, project_dim: int = 0, max_len: int = 64):
+    def __init__(self, project_dim: int = 0, max_len: int = 64,
+                 use_positional: bool = True):
         """
         Args:
             project_dim: if > 0, add a linear projection from FP_DIM to
@@ -183,16 +202,25 @@ class FingerprintResidueEncoder(nn.Module):
                          very deep stacks).  Default 0 = no projection.
             max_len:     longest sequence (peptide or MHC pseudo-seq) the
                          sinusoidal table needs to cover.
+            use_positional: if False, skip the additive sinusoidal encoding
+                         — ABLATION knob.
         """
         super().__init__()
-        # Non-trainable lookup table
+        self.use_positional = use_positional
+
         self.register_buffer('fp_table', _FP_TABLE)   # (21, 4263)
-        self.positional_enc = SinusoidalPositionalEncoding(FP_DIM, max_len)
+        in_dim = FP_DIM
+        self.in_dim = in_dim
+
+        self.positional_enc = (
+            SinusoidalPositionalEncoding(in_dim, max_len)
+            if use_positional else nn.Identity()
+        )
         self.project = (
-            nn.Linear(FP_DIM, project_dim, bias=False)
+            nn.Linear(in_dim, project_dim, bias=False)
             if project_dim > 0 else nn.Identity()
         )
-        self.out_dim = project_dim if project_dim > 0 else FP_DIM
+        self.out_dim = project_dim if project_dim > 0 else in_dim
 
     def forward(self, token_ids: torch.Tensor) -> torch.Tensor:
         """

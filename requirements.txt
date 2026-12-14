@@ -1,0 +1,10 @@
+# pip alternative to calfp.yaml. RDKit is required.
+torch>=2.0,<3
+rdkit>=2023.3
+numpy>=1.24
+pandas>=2.0
+scipy>=1.10
+scikit-learn>=1.3
+pyarrow>=12
+tqdm>=4.65
+matplotlib>=3.7

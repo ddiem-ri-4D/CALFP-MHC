@@ -62,6 +62,21 @@ def build_parser():
     p.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     p.add_argument('--num_workers', type=int, default=4)
     p.add_argument('--seed', type=int, default=0)
+    # ── ABLATION flags (reviewer request: matched-capacity ablations) ──────
+    p.add_argument('--no_positional', action='store_true',
+                   help='Ablate the additive sinusoidal positional encoding.')
+    p.add_argument('--no_selfattn', action='store_true',
+                   help='Ablate the bottleneck transformer (self-attention) block.')
+    p.add_argument('--no_crossattn', action='store_true',
+                   help='Ablate the peptide-MHC cross-attention interaction layer.')
+    p.add_argument('--no_supcon', action='store_true',
+                   help='Skip Stage-1 supervised contrastive pre-training '
+                        '(train the classifier from scratch).')
+    p.add_argument('--unfreeze_encoder', action='store_true',
+                   help='Fine-tune the encoder together with the head in Stage 2 '
+                        '(implied by --no_supcon).')
+    p.add_argument('--tag', default='',
+                   help='Suffix added to checkpoint filenames, e.g. --tag nope.')
     return p
 
 
@@ -123,19 +138,32 @@ def evaluate_bce(net, loader, device, criterion):
 
 
 def stage2_finetune(net, train_loader, val_loader, args, device):
-    print(f'\n[Stage 2] Fine-tuning classification head (encoder frozen) — '
+    # When Stage 1 is skipped the encoder is still randomly initialised, so
+    # freezing it would train a head on random features — that is not a fair
+    # "- contrastive pre-training" control. In that case train end-to-end.
+    freeze_encoder = not getattr(args, 'no_supcon', False) \
+        and not getattr(args, 'unfreeze_encoder', False)
+
+    print(f'\n[Stage 2] Fine-tuning '
+          f'({"head only, encoder frozen" if freeze_encoder else "end-to-end"}) — '
           f'up to {args.epochs_finetune} epochs, patience={args.patience}, '
           f'lr={args.lr_finetune}')
 
-    # Freeze everything except the final classification head, per Fig.1d
-    # ("Frozen encoder + 2 independent linear heads").
-    for p in net.parameters():
-        p.requires_grad = False
-    for p in net.head.parameters():
-        p.requires_grad = True
+    if freeze_encoder:
+        # Freeze everything except the final classification head, per Fig.2d
+        # ("Frozen encoder + independent task head").
+        for p in net.parameters():
+            p.requires_grad = False
+        for p in net.head.parameters():
+            p.requires_grad = True
+        trainable = net.head.parameters()
+    else:
+        for p in net.parameters():
+            p.requires_grad = True
+        trainable = net.parameters()
 
     optim = torch.optim.Adam(
-        net.head.parameters(),
+        trainable,
         lr=args.lr_finetune, weight_decay=args.weight_decay,
     )
     criterion = nn.CrossEntropyLoss()
@@ -147,8 +175,9 @@ def stage2_finetune(net, train_loader, val_loader, args, device):
     for epoch in range(args.epochs_finetune):
         t0 = time.time()
         net.train()
-        # Keep frozen submodules in eval mode (BatchNorm/Dropout stability)
-        net.encoder.eval()
+        if freeze_encoder:
+            # Keep frozen submodules in eval mode (BatchNorm/Dropout stability)
+            net.encoder.eval()
 
         total_loss, n_batches = 0.0, 0
         for pep, mhc, label in train_loader:
@@ -190,13 +219,27 @@ def main():
 
     train_loader, val_loader = make_loaders(args)
 
-    net = CALFP_PS().to(device)
-    proj_head = ContrastiveProjectionHead(in_dim=net.model_dim).to(device)
+    net = CALFP_PS(
+        use_positional=not args.no_positional,
+        use_selfattn=not args.no_selfattn,
+        use_crossattn=not args.no_crossattn,
+    ).to(device)
+    n_par = sum(p.numel() for p in net.parameters() if p.requires_grad)
+    print(f'[config] encoding=fingerprint(4263) '
+          f'positional={not args.no_positional} '
+          f'selfattn={not args.no_selfattn} crossattn={not args.no_crossattn} '
+          f'supcon={not args.no_supcon} | trainable params = {n_par:,}')
 
-    net = stage1_pretrain(net, proj_head, train_loader, args, device)
+    if args.no_supcon:
+        print('\n[Stage 1] SKIPPED (--no_supcon): classifier trained from scratch.')
+    else:
+        proj_head = ContrastiveProjectionHead(in_dim=net.model_dim).to(device)
+        net = stage1_pretrain(net, proj_head, train_loader, args, device)
+
     net, best_val = stage2_finetune(net, train_loader, val_loader, args, device)
 
-    out_path = os.path.join(args.output_dir, f'el_fold{args.fold}.params')
+    tag = f'_{args.tag}' if args.tag else ''
+    out_path = os.path.join(args.output_dir, f'el_fold{args.fold}{tag}.params')
     torch.save(net.state_dict(), out_path)
     print(f'\nSaved: {out_path}  (best val BCE = {best_val:.4f})')
 

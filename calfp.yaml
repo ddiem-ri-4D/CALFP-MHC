@@ -1,8 +1,23 @@
+# Conda environment for CALFP-MHC
+#   conda env create -f calfp.yaml && conda activate calfp
+#
+# RDKit is a hard requirement: the residue fingerprint table cannot be built
+# without it, and the code raises rather than substituting random vectors.
 name: calfp
 channels:
-  - defaults
+  - conda-forge
+  - pytorch
 dependencies:
-  - python=3.8.x
-  - pytorch=1.1x
-  - numpy=1.24.x
-  - pandas=2.0.x
+  - python=3.10
+  - pytorch=2.2
+  - cpuonly            # replace with pytorch-cuda=12.1 for GPU builds
+  - rdkit=2023.09
+  - numpy=1.26
+  - pandas=2.2
+  - scipy=1.12
+  - scikit-learn=1.4
+  - pyarrow=15
+  - tqdm
+  - pip
+  - pip:
+      - matplotlib==3.8.*

@@ -1,16 +1,14 @@
 """
 train_data_utils.py
 --------------------
-Labeled-data utilities for training CALFP_PS (presentation) and CALFP_BA
-(binding affinity), on top of the encoding helpers already in data_utils.py.
+Labeled-data utilities for training, on top of the encoding helpers in
+data_utils.py.
 
 Expected training file columns (CSV/TSV/Parquet):
     peptide  — amino acid string
     allele   — HLA allele name (must exist in HLA_library.csv)
-    label    — for presentation training: 0/1 (non-binder/binder)
-             — for affinity training: continuous target (rescaled IC50 /
-               %Rank, however you prepared it upstream — this script does
-               not rescale for you)
+    label    — 0/1 for the presentation head; a continuous rescaled
+               IC50 or %Rank target for the affinity head
 """
 
 import pandas as pd
@@ -65,11 +63,10 @@ def read_labeled_file(path: str) -> pd.DataFrame:
 def pearson_loss(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
     """
     1 - Pearson correlation coefficient, as a differentiable loss term.
-    Combined with MSE per Methods: "MSE + Pearson correlation loss → IC50 and %Rank".
+    Combined with MSE for the affinity head, per Methods.
     """
-    pred_c   = pred - pred.mean()
+    pred_c = pred - pred.mean()
     target_c = target - target.mean()
     num = (pred_c * target_c).sum()
     den = torch.sqrt((pred_c ** 2).sum() * (target_c ** 2).sum()) + 1e-8
-    pcc = num / den
-    return 1.0 - pcc
+    return 1.0 - num / den

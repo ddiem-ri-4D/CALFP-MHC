@@ -7,12 +7,10 @@ Predicts the probability that a peptide is processed and displayed on the
 MHC surface (eluted-ligand task, binary classification).
 
 Architecture (Fig.1e "Shared Encoder (pre-trained) -> split heads"):
-    CALFPEncoder (shared architecture with CALFP_BA -- see encoder.py)
+    CALFPEncoder (see encoder.py)
       -> PresentationHead (EL head: 2-class logits -> softmax -> P(presented))
 
-Hyperparameters (identical to CALFP_BA -- the manuscript's "Training
-hyperparameters" section gives one set of numbers, not separate ones
-per head)
+Hyperparameters
 ----------------------------------------------------
 fp_dim (raw)        4263   (fingerprint dim, projected down to model_dim)
 model_dim (d_b)       256   (bottleneck dim)
@@ -77,6 +75,9 @@ class CALFP_PS(nn.Module):
         dropout: float = 0.2,
         pep_max_len: int = 25,
         mhc_len: int = 34,
+        use_positional: bool = True,
+        use_selfattn: bool = True,
+        use_crossattn: bool = True,
     ):
         super().__init__()
         self.model_dim = model_dim
@@ -84,6 +85,8 @@ class CALFP_PS(nn.Module):
             model_dim=model_dim, num_heads=num_heads, num_channels=num_channels,
             depthwise_kernel_size=depthwise_kernel_size, dropout=dropout,
             pep_max_len=pep_max_len, mhc_len=mhc_len,
+            use_positional=use_positional,
+            use_selfattn=use_selfattn, use_crossattn=use_crossattn,
         )
         self.head = PresentationHead(
             seq_flat_dim=model_dim * pep_max_len,
@@ -113,8 +116,7 @@ class ContrastiveProjectionHead(nn.Module):
     ... 2-layer MLP -> L2 norm unit-norm embeddings on hypersphere",
     "two fully connected layers (800 -> 64) with SiLU activation").
 
-    Shared design -- instantiate one per model (CALFP_PS / CALFP_BA both
-    use this same class during their respective Stage-1 pretraining).
+    Used during Stage-1 pre-training and discarded afterwards.
     """
 
     def __init__(self, in_dim: int = 256, hidden_dim: int = 800, out_dim: int = 64):

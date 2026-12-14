@@ -1,8 +1,20 @@
 # CALFP-MHC: Interpretable Pan-Allelic Prediction of Peptide-MHC Binding and Presentation Using Chemically Grounded Fingerprints and Contrastive Learning 
 
-A deep learning framework using **repurposed amino acid molecular fingerprints** and **supervised contrastive learning** to jointly predict peptide–MHC **binding affinity (BA)** and **presentation probability (PB)** for both **HLA class I and class II** in a single unified model.
+A deep learning framework using **repurposed amino acid molecular fingerprints** and **supervised contrastive learning** to jointly predict peptide–MHC **presentation probability** and **binding affinity** for both **HLA class I and class II** in a single unified model.
 
 ![pipeline](https://github.com/ddiem-ri-4D/CALFP-MHC/blob/main/figs/CALFP_v2.png)
+
+---
+
+## Quick start
+
+```bash
+conda env create -f calfp.yaml && conda activate calfp
+bash run_all.sh demo        # synthetic data, verifies the installation
+```
+
+See [RUNBOOK.md](RUNBOOK.md) for running on real data and
+[ARCHITECTURE.md](ARCHITECTURE.md) for the model definition and hyperparameters.
 
 ---
 
@@ -17,28 +29,27 @@ conda activate CALFP
 
 ## Usage
 
-`scripts/predict.py` is used for making predictions of binding affinity (BA) and presentation score (PB) for HLA class I and class II.
+`scripts/predict.py` is used for making predictions of presentation score and binding affinity for HLA class I and class II.
 
 ### Command
 
 Run from the repository root:
 
 ```bash
-python scripts/predict.py --input input/test.parquet --output prediction/test_predictions.parquet --gpu False --BA True
+python scripts/predict.py --input input/test.parquet --output prediction/test_predictions.parquet --gpu False
 ```
 
 Training (2-stage: SupCon pretrain → fine-tune), also run from the repository root:
 
 ```bash
 python scripts/train_presentation.py --train_csv data/el_train_fold0.csv --val_csv data/el_val_fold0.csv --fold 0
-python scripts/train_affinity.py     --train_csv data/ba_train_fold0.csv --val_csv data/ba_val_fold0.csv --fold 0
 ```
 
 On the Artemis SLURM cluster, submit the array job (5 EL folds + 5 BA folds) from the repository root:
 
 ```bash
 mkdir -p logs
-sbatch slurm/slurm_train_calfp.sh
+sbatch slurm/slurm_train_paper.sh
 ```
 
 ## Project structure
@@ -46,18 +57,17 @@ sbatch slurm/slurm_train_calfp.sh
 ```
 CALFP-MHC/
 ├── calfp/                     # importable package — no need to run these directly
-│   ├── models/                # CALFP_PS, CALFP_BA, ContrastiveProjectionHead
+│   ├── models/                # PaperCALFP, CALFP_PS, CALFP_BA, projection head
 │   ├── encoding/               # FingerprintResidueEncoder (MACCS+ECFP4+ECFP6+RDKit, positional encoding)
 │   ├── data/                   # dataset / CSV loading utilities
 │   └── losses/                 # SupConLoss
 ├── scripts/                    # entry points — run these
 │   ├── predict.py
 │   ├── train_presentation.py
-│   └── train_affinity.py
 ├── slurm/                      # SLURM batch scripts for Artemis
 ├── resources/
 │   └── HLA_library.csv         # allele -> pseudo-sequence lookup
-├── params/                     # trained model checkpoints (el_fold*.params, ba_fold*.params)
+├── params/                     # trained model checkpoints (paper_el_fold*.params, paper_ba_fold*.params)
 ├── data/, input/, prediction/, figs/
 ├── calfp.yaml, README.md, LICENSE
 ```
@@ -84,7 +94,6 @@ The input CSV file requires the following columns:
 | PKYVKQNTLKLAT | HLA-DRB1*03:01 | 0.83 | 0.71 |
 
 - **PB_score** — presentation probability (> 0.5 = likely presented on cell surface)
-- **BA_score** — binding affinity score (> 0.5 ≈ IC50 < 500 nM, reported when `--BA True`)
 
 ---
 
