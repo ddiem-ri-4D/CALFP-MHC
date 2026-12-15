@@ -15,6 +15,10 @@
 #   array index 2 = without the sinusoidal positional encoding
 # ---------------------------------------------------------------------------
 set -euo pipefail
+
+PROJECT_DIR="${SLURM_SUBMIT_DIR:-$(pwd)}"
+cd "${PROJECT_DIR}"
+export PYTHONPATH="${PROJECT_DIR}:${PYTHONPATH:-}"
 eval "$(micromamba shell hook --shell bash)"
 micromamba activate calfp
 

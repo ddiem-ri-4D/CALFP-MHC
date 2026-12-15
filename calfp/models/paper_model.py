@@ -85,9 +85,29 @@ class PaperSequenceEncoder(nn.Module):
     equation (4), where W_red is the only reduction.
     """
 
-    def __init__(self, max_len: int = 64, use_positional: bool = True):
+    def __init__(self, max_len: int = 64, use_positional: bool = True,
+                 encoding: str = 'fingerprint',
+                 trainable_fingerprint: bool = False):
         super().__init__()
-        self.register_buffer('fp_table', _FP_TABLE)                 # (21, 4263)
+        if encoding not in ('fingerprint', 'onehot'):
+            raise ValueError(f"encoding must be 'fingerprint' or 'onehot', got {encoding!r}")
+        self.encoding = encoding
+        self.trainable_fingerprint = trainable_fingerprint
+        if encoding == 'fingerprint':
+            if trainable_fingerprint:
+                # The chemical table as a starting point rather than a fixed
+                # basis. This separates "chemistry" from "frozen": against the
+                # onehot arm it asks whether chemical initialisation beats
+                # random initialisation, which the frozen comparison cannot.
+                self.fp_table = nn.Parameter(_FP_TABLE.clone())
+            else:
+                self.register_buffer('fp_table', _FP_TABLE)         # (21, 4263), frozen
+        else:
+            # Matched-capacity control for the fingerprint table: a one-hot
+            # residue identity followed by a learned linear map of the same
+            # width, so every later layer is identical. The chemistry is what
+            # differs, not the dimensionality.
+            self.fp_embed = nn.Embedding(_FP_TABLE.shape[0], FP_DIM, padding_idx=PAD_IDX)
         self.register_buffer('pe_table', _build_sinusoidal_table(max_len, FP_DIM))
         self.use_positional = use_positional
         self.d = FP_DIM
@@ -103,7 +123,8 @@ class PaperSequenceEncoder(nn.Module):
         B, L = token_ids.shape
         mask = token_ids.ne(PAD_IDX)
 
-        x = self.fp_table[token_ids]
+        x = self.fp_table[token_ids] if self.encoding == 'fingerprint' \
+            else self.fp_embed(token_ids)
         if self.use_positional:
             x = x + self.pe_table[:L].unsqueeze(0)
 
@@ -271,12 +292,17 @@ class PaperCALFP(nn.Module):
         pep_max_len: int = 25,
         mhc_len: int = 34,
         use_positional: bool = True,
+        encoding: str = 'fingerprint',
+        use_backbone: bool = True,
+        trainable_fingerprint: bool = False,
     ):
         super().__init__()
+        self.use_backbone = use_backbone
         self.d = FP_DIM
         self.core_len = core_len
         self.seq_encoder = PaperSequenceEncoder(
-            max_len=max(pep_max_len, mhc_len), use_positional=use_positional)
+            max_len=max(pep_max_len, mhc_len), use_positional=use_positional,
+            encoding=encoding, trainable_fingerprint=trainable_fingerprint)
         self.interaction = MHCConditionedInteraction(core_len, mhc_len)
         self.backbone = BottleneckTransformer(
             d=FP_DIM, d_b=model_dim, num_heads=num_heads,
@@ -292,8 +318,12 @@ class PaperCALFP(nn.Module):
         X, pep_mask = self.seq_encoder(pep)
         Y, _ = self.seq_encoder(mhc)
         Fmat, win_mask = self.interaction(X, Y, pep_mask)
-        U2exp = self.backbone(Fmat, win_mask)
-        Ftil = self.resblock(Fmat + U2exp)
+        if self.use_backbone:
+            Ftil = self.resblock(Fmat + self.backbone(Fmat, win_mask))
+        else:
+            # Ablation: the MHC-conditioned windows go straight to the
+            # residual block, with no bottleneck transformer in between.
+            Ftil = self.resblock(Fmat)
         m = win_mask.unsqueeze(-1).to(Ftil.dtype)
         g = (Ftil * m).sum(dim=1) / m.sum(dim=1).clamp_min(1.0)
         return g

@@ -13,7 +13,12 @@ TEST_CSV="/path/to/el_test.csv"
 DEVICE="cuda"       # cuda or cpu
 # =============================================================================
 set -euo pipefail
-cd "$(dirname "$0")"
+
+# Make the repository importable regardless of the caller's working
+# directory or a PYTHONSAFEPATH setting on the cluster.
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "${REPO_ROOT}"
+export PYTHONPATH="${REPO_ROOT}:${PYTHONPATH:-}"
 
 EPOCHS_PRETRAIN=30
 EPOCHS_FINETUNE=100

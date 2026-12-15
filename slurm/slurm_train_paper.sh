@@ -28,7 +28,9 @@ eval "$(micromamba shell hook --shell bash)"
 micromamba activate calfp   # adjust to your environment name
 
 PROJECT_DIR="$(pwd)"
-DATA_ROOT="${DATA_ROOT:-/path/to/calfp_folds}"
+
+export PYTHONPATH="${PROJECT_DIR}:${PYTHONPATH:-}"
+DATA_ROOT="${DATA_ROOT:-${PROJECT_DIR}/data_real}"
 HLA_LIB="${PROJECT_DIR}/resources/HLA_library.csv"
 OUTPUT_DIR="${PROJECT_DIR}/params_paper"
 mkdir -p "${OUTPUT_DIR}" logs

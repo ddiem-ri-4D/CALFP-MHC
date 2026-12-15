@@ -140,6 +140,15 @@ def _load_paper(params_path, device):
     ckpt = torch.load(params_path, map_location=device, weights_only=False)
     cfg = ckpt.get('config', {}) if isinstance(ckpt, dict) else {}
     state = ckpt['state_dict'] if isinstance(ckpt, dict) and 'state_dict' in ckpt else ckpt
+    # Checkpoints written before the ablation flags existed do not record
+    # them. Loading such a file rebuilds the default architecture, which can
+    # silently differ from the one that was trained, so say so rather than
+    # returning predictions from the wrong graph.
+    for key, default in (('encoding', 'fingerprint'), ('use_backbone', True)):
+        if key not in cfg:
+            print(f"  warning: {os.path.basename(params_path)} records no "
+                  f"'{key}'; assuming {default!r}. Retrain if the checkpoint "
+                  f"used a different setting.")
     net = PaperCALFP(**cfg)
     net.load_state_dict(state)
     return net.to(device).eval()

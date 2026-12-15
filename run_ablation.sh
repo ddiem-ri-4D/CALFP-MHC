@@ -7,6 +7,12 @@
 # Usage: bash run_ablation.sh TRAIN_CSV VAL_CSV [OUTDIR] [FOLD]
 set -euo pipefail
 
+# Make the repository importable regardless of the caller's working
+# directory or a PYTHONSAFEPATH setting on the cluster.
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "${REPO_ROOT}"
+export PYTHONPATH="${REPO_ROOT}:${PYTHONPATH:-}"
+
 TRAIN="${1:?training CSV required}"
 VAL="${2:?validation CSV required}"
 OUT="${3:-params_ablation}"
@@ -18,19 +24,25 @@ COMMON=(--train_csv "$TRAIN" --val_csv "$VAL" --output_dir "$OUT"
 
 mkdir -p "$OUT"
 
-# Full model, the reference for every comparison.
+# Five arms. Each writes paper_<head>_fold<F>_<tag>.params into $OUT.
+#   full        every component, the reference for the others
+#   onehot      learned embedding of the same width replaces the
+#               cheminformatics table, initialised at random
+#   trainable   the same table, updated during training. Against onehot this
+#               is the controlled comparison: identical parameter counts and
+#               architecture, differing only in whether the starting point is
+#               chemical or random
+#   nosupcon    no supervised contrastive pre-training
+#   nope        no sinusoidal positional encoding
+#   nobackbone  no bottleneck transformer
+
 python scripts/train_paper.py "${COMMON[@]}" --tag full
-
-# Without supervised contrastive pre-training.
-python scripts/train_paper.py "${COMMON[@]}" --no_supcon --tag nosupcon
-
-# Without the sinusoidal positional encoding of equation (1).
-python scripts/train_paper.py "${COMMON[@]}" --no_positional --tag nope
+python scripts/train_paper.py "${COMMON[@]}" --encoding onehot --tag onehot
+python scripts/train_paper.py "${COMMON[@]}" --trainable_fingerprint --tag trainable
+python scripts/train_paper.py "${COMMON[@]}" --no_supcon       --tag nosupcon
+python scripts/train_paper.py "${COMMON[@]}" --no_positional   --tag nope
+python scripts/train_paper.py "${COMMON[@]}" --no_backbone     --tag nobackbone
 
 echo
-echo "Score every variant on the same test set and compare with DeLong:"
-echo "  python scripts/evaluate.py --arch paper --test_csv TEST.csv \\"
-echo "      --params_dir $OUT \\"
-echo "      --variant full:paper_el_fold${FOLD}_full.params \\"
-echo "      --variant nosupcon:paper_el_fold${FOLD}_nosupcon.params \\"
-echo "      --variant nope:paper_el_fold${FOLD}_nope.params"
+echo "Score every arm on the same test set with:"
+echo "  python scripts/evaluate.py --test TEST_CSV --params_dir $OUT --arch paper"

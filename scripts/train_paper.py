@@ -71,6 +71,20 @@ def build_parser():
                         "'ba' trains the affinity head on a continuous target.")
     p.add_argument('--pearson_weight', type=float, default=1.0,
                    help='Weight of the Pearson term beside MSE for --head ba.')
+    p.add_argument('--encoding', choices=['fingerprint', 'onehot'],
+                   default='fingerprint',
+                   help='Residue representation. "onehot" is the '
+                        'matched-capacity control: a learned embedding of '
+                        'the same width replaces the cheminformatics table.')
+    p.add_argument('--trainable_fingerprint', action='store_true',
+                   help='Let the cheminformatics table be updated during '
+                        'training instead of holding it fixed. Use this to '
+                        'separate chemical content from adaptability when '
+                        'comparing against --encoding onehot.')
+    p.add_argument('--no_backbone', action='store_true',
+                   help='Ablation: remove the bottleneck transformer and send '
+                        'the MHC-conditioned windows straight to the residual '
+                        'block.')
     p.add_argument('--no_positional', action='store_true',
                    help='Drop the sinusoidal positional encoding of equation (1).')
     p.add_argument('--no_supcon', action='store_true',
@@ -210,10 +224,13 @@ def main():
         num_heads=args.num_heads, mlp_hidden=args.mlp_hidden,
         kernel_size=args.kernel_size, conv_channels=args.conv_channels,
         dropout=args.dropout, use_positional=not args.no_positional,
+        encoding=args.encoding, use_backbone=not args.no_backbone,
+        trainable_fingerprint=args.trainable_fingerprint,
     ).to(device)
     n_par = sum(p.numel() for p in net.parameters())
     print(f'[config] PaperCALFP  head={args.head} k={args.core_len} d_b={args.model_dim} '
-          f'h={args.num_heads} mlp={args.mlp_hidden} conv_ch={args.conv_channels} '
+          f'h={args.num_heads} mlp={args.mlp_hidden} enc={args.encoding} '
+          f'backbone={not args.no_backbone} '
           f'supcon={not args.no_supcon} | params = {n_par:,}')
 
     if args.no_supcon:
@@ -228,7 +245,12 @@ def main():
     net, best = stage2_finetune(net, tr, va, args, device)
 
     tag = f'_{args.tag}' if args.tag else ''
-    cfg = dict(core_len=args.core_len, model_dim=args.model_dim,
+    # Every argument that changes the architecture must be recorded here, or
+    # inference rebuilds a different model and either fails to load the
+    # weights or, worse, loads them into the wrong graph without complaining.
+    cfg = dict(encoding=args.encoding, use_backbone=not args.no_backbone,
+               trainable_fingerprint=args.trainable_fingerprint,
+               core_len=args.core_len, model_dim=args.model_dim,
                num_heads=args.num_heads, mlp_hidden=args.mlp_hidden,
                kernel_size=args.kernel_size, conv_channels=args.conv_channels,
                dropout=args.dropout, use_positional=not args.no_positional)

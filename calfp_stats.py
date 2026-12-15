@@ -241,3 +241,82 @@ if __name__ == "__main__":
     print("Imbalance sweep:")
     print(imbalance_sweep(y, {"good": good, "weak": weak},
                           ratios=(1, 5, 10), n_rep=5).to_string(index=False))
+
+
+# ---------------------------------------------------------------------------
+# Calibration
+#
+# Under heavy class imbalance a model can rank well and still be badly
+# calibrated, so a probability of 0.9 need not mean a 90% chance of binding.
+# Discrimination (ROC-AUC, PR-AUC) and calibration are separate properties.
+# ---------------------------------------------------------------------------
+
+def expected_calibration_error(y_true, y_prob, n_bins=10, strategy="uniform"):
+    """ECE: average gap between confidence and accuracy, weighted by bin size.
+
+    strategy "uniform" splits [0,1] into equal-width bins; "quantile" gives
+    each bin the same number of samples, which is steadier when predictions
+    cluster in a narrow range.
+
+    Returns (ece, table) where table has one row per non-empty bin.
+    """
+    import numpy as np
+    import pandas as pd
+    y_true = np.asarray(y_true, dtype=float)
+    y_prob = np.asarray(y_prob, dtype=float)
+    if strategy == "quantile":
+        edges = np.unique(np.quantile(y_prob, np.linspace(0, 1, n_bins + 1)))
+    else:
+        edges = np.linspace(0.0, 1.0, n_bins + 1)
+    idx = np.clip(np.digitize(y_prob, edges[1:-1], right=False), 0, len(edges) - 2)
+
+    rows, ece, n = [], 0.0, len(y_true)
+    for b in range(len(edges) - 1):
+        m = idx == b
+        if not m.any():
+            continue
+        conf, acc, cnt = y_prob[m].mean(), y_true[m].mean(), int(m.sum())
+        ece += cnt / n * abs(conf - acc)
+        rows.append({"bin": b, "lo": float(edges[b]), "hi": float(edges[b + 1]),
+                     "n": cnt, "mean_pred": float(conf), "observed": float(acc),
+                     "gap": float(conf - acc)})
+    return float(ece), pd.DataFrame(rows)
+
+
+def maximum_calibration_error(y_true, y_prob, n_bins=10, strategy="uniform"):
+    """The largest confidence-accuracy gap over non-empty bins."""
+    _, tab = expected_calibration_error(y_true, y_prob, n_bins, strategy)
+    return float(tab.gap.abs().max()) if len(tab) else float("nan")
+
+
+def brier_score(y_true, y_prob):
+    """Mean squared error of the predicted probability. Lower is better."""
+    import numpy as np
+    return float(((np.asarray(y_prob, dtype=float)
+                   - np.asarray(y_true, dtype=float)) ** 2).mean())
+
+
+def brier_skill_score(y_true, y_prob):
+    """Brier score against always predicting the base rate. >0 beats it."""
+    import numpy as np
+    y = np.asarray(y_true, dtype=float)
+    ref = ((y.mean() - y) ** 2).mean()
+    return float("nan") if ref == 0 else float(1.0 - brier_score(y, y_prob) / ref)
+
+
+def calibration_report(y_true, y_prob, n_bins=10):
+    """ECE, MCE, Brier and skill score, plus the reliability table.
+
+    Report these next to ROC-AUC and PR-AUC, not instead of them.
+    """
+    ece_u, tab = expected_calibration_error(y_true, y_prob, n_bins, "uniform")
+    ece_q, _ = expected_calibration_error(y_true, y_prob, n_bins, "quantile")
+    return {
+        "ece_uniform": ece_u,
+        "ece_quantile": ece_q,
+        "mce": maximum_calibration_error(y_true, y_prob, n_bins),
+        "brier": brier_score(y_true, y_prob),
+        "brier_skill": brier_skill_score(y_true, y_prob),
+        "base_rate": float(sum(y_true) / len(y_true)),
+        "mean_prediction": float(sum(y_prob) / len(y_prob)),
+    }, tab

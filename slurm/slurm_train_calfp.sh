@@ -33,6 +33,8 @@ micromamba activate calfp   # adjust to your actual env name
 
 # --- paths --------------------------------------------------------------
 PROJECT_DIR="$(pwd)"
+
+export PYTHONPATH="${PROJECT_DIR}:${PYTHONPATH:-}"
 DATA_ROOT="${PROJECT_DIR}/data"          # expects el_train_fold{N}.csv etc.
 HLA_LIB="${PROJECT_DIR}/resources/HLA_library.csv"
 OUTPUT_DIR="${PROJECT_DIR}/params_new"
