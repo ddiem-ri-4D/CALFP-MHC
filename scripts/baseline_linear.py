@@ -2,18 +2,21 @@
 """
 baseline_linear.py - logistic regression on mean-pooled residue fingerprints.
 
-Establishes what the fingerprint representation alone supports, with no
-positional encoding, no MHC-conditioned kernel, no transformer and no
-contrastive pre-training. Each peptide becomes the elementwise mean of its
-residue fingerprints; the MHC does the same over its pseudo-sequence; the two
-are concatenated.
+The point of this script is to establish what the fingerprint representation
+alone can do, with no positional encoding, no MHC-conditioned kernel, no
+transformer and no contrastive pre-training. CALFP-MHC has to beat this
+number for its architecture to be earning its complexity, and a reader can
+reproduce it in under a minute.
 
-Use it as a floor for the full model and as a check on whether added
-architecture is earning its complexity.
+Each peptide becomes the elementwise mean of its residue fingerprints; the
+MHC does the same over its pseudo-sequence; the two are concatenated.
 
 Usage:
-    python scripts/baseline_linear.py --train TRAIN.csv --test TEST.csv \
-        [--sizes 7000 20000 0] [--informative_only]
+    python scripts/baseline_linear.py \
+        --train data_real/el_train_fold0.csv \
+        --test  data_real/el_test.csv \
+        [--sizes 7000 20000 50000 0]      # 0 means the whole training file
+        [--informative_only] [--out baseline_scaling.csv]
 """
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), '..')))

@@ -2,17 +2,18 @@
 """
 calibrate.py - calibration metrics and reliability table.
 
-A model can rank well while its predicted probabilities are wrong, so
-calibration is reported beside discrimination rather than in place of it.
-This gives expected and maximum calibration error, the Brier score and its
-skill against the base rate, and the binned reliability table showing where
-in the range predictions and outcomes diverge.
+Under heavy class imbalance a model can rank well while its probabilities are
+wrong, so calibration belongs beside ROC-AUC and PR-AUC rather than in place
+of either. This reports expected and maximum calibration error, the Brier
+score and its skill against the base rate, and the binned reliability table
+that shows where in the range the model is off.
 
-Quantile binning is reported alongside equal-width binning, since
-predictions that occupy a narrow range leave most equal-width bins empty.
+Quantile binning is reported alongside equal-width binning because predictions
+here occupy a narrow range, which leaves most equal-width bins empty.
 
 Usage:
-    python scripts/calibrate.py --truth TEST.csv --pred PRED.csv [--bins 10]
+    python scripts/calibrate.py --truth data_real/el_test.csv \
+        --pred predictions.csv [--bins 10]
 """
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), '..')))

@@ -86,6 +86,7 @@ class PaperSequenceEncoder(nn.Module):
     """
 
     def __init__(self, max_len: int = 64, use_positional: bool = True,
+                 pe_mode: str = 'add', pe_width: int = 128,
                  encoding: str = 'fingerprint',
                  trainable_fingerprint: bool = False):
         super().__init__()
@@ -110,7 +111,59 @@ class PaperSequenceEncoder(nn.Module):
             self.fp_embed = nn.Embedding(_FP_TABLE.shape[0], FP_DIM, padding_idx=PAD_IDX)
         self.register_buffer('pe_table', _build_sinusoidal_table(max_len, FP_DIM))
         self.use_positional = use_positional
+        self.pe_mode = pe_mode
         self.d = FP_DIM
+        # MEASURED, pilot scale (8,000 training pairs, 2 + 4 epochs, matched
+        # seed and data, 73,220 held-out pairs), ROC-AUC:
+        #     add       0.7844      <- the default, keep it
+        #     disjoint  0.6966      -0.088 vs add, DeLong p < 1e-300
+        #     block     0.6434      -0.141 vs add, DeLong p < 1e-300
+        # Both attempts to keep position out of the chemical bits cost
+        # accuracy, and the narrow band cost more than the wide one, so
+        # dilution does not explain it: the model appears to use the
+        # positional shift of the chemical coordinates themselves. These modes
+        # are kept only so the result can be reproduced. Do not use them.
+        #
+        # To read attribution without the positional confound, change the
+        # integrated-gradients baseline instead of the architecture: give the
+        # baseline the same positional encoding and neutral chemistry, and the
+        # positional term cancels in the attribution.
+        #
+        # 'disjoint' keeps every informative bit purely chemical. Bits that are
+        # constant across all twenty residues carry no chemical information and
+        # are zeroed by the per-column min-max below, so the positional signal
+        # is written into those columns instead of being added on top of the
+        # chemistry. Each varying coordinate then still stands for exactly one
+        # substructure, which is what bit-level attribution requires.
+        if encoding == 'fingerprint':
+            # judged over the twenty real residues only; the padding row is not
+            # a residue and must not decide whether a bit carries chemistry
+            real = torch.arange(_FP_TABLE.shape[0]) != PAD_IDX
+            rows = _FP_TABLE[real]
+            varies = (rows.amax(dim=0) != rows.amin(dim=0))
+        else:
+            varies = torch.ones(FP_DIM, dtype=torch.bool)
+        # persistent=False keeps this out of state_dict: it is derived from the
+        # fingerprint table, not learned, and saving it would stop every
+        # checkpoint written before this option existed from loading.
+        self.register_buffer('pe_slots', ~varies, persistent=False)
+        # 'block' is the corrected form of the same idea: give position a narrow
+        # band of the constant columns instead of all of them, so the chemistry
+        # is not diluted. pe_width sets the band.
+        slots = (~varies).nonzero(as_tuple=True)[0]
+        if pe_mode in ('disjoint', 'block') and use_positional and len(slots) == 0:
+            raise ValueError(
+                f"pe_mode={pe_mode!r} needs at least one constant bit to carry the "
+                "positional signal, but every bit varies across residues.")
+        if pe_mode == 'block':
+            if pe_width > len(slots):
+                raise ValueError(
+                    f"pe_width={pe_width} exceeds the {len(slots)} constant bits "
+                    "available to carry position.")
+            keep = torch.zeros(FP_DIM, dtype=torch.bool)
+            keep[slots[:pe_width]] = True
+            self.pe_slots = None
+            self.register_buffer('pe_block', keep, persistent=False)
 
     def forward(self, token_ids: torch.Tensor):
         """
@@ -126,7 +179,13 @@ class PaperSequenceEncoder(nn.Module):
         x = self.fp_table[token_ids] if self.encoding == 'fingerprint' \
             else self.fp_embed(token_ids)
         if self.use_positional:
-            x = x + self.pe_table[:L].unsqueeze(0)
+            pe = self.pe_table[:L].unsqueeze(0)
+            if self.pe_mode == 'disjoint':
+                x = torch.where(self.pe_slots.view(1, 1, -1), pe.expand(B, L, -1), x)
+            elif self.pe_mode == 'block':
+                x = torch.where(self.pe_block.view(1, 1, -1), pe.expand(B, L, -1), x)
+            else:
+                x = x + pe
 
         m = mask.unsqueeze(-1)
         very_large = torch.finfo(x.dtype).max
@@ -295,6 +354,8 @@ class PaperCALFP(nn.Module):
         encoding: str = 'fingerprint',
         use_backbone: bool = True,
         trainable_fingerprint: bool = False,
+        pe_mode: str = 'add',
+        pe_width: int = 128,
     ):
         super().__init__()
         self.use_backbone = use_backbone
@@ -302,6 +363,7 @@ class PaperCALFP(nn.Module):
         self.core_len = core_len
         self.seq_encoder = PaperSequenceEncoder(
             max_len=max(pep_max_len, mhc_len), use_positional=use_positional,
+            pe_mode=pe_mode, pe_width=pe_width,
             encoding=encoding, trainable_fingerprint=trainable_fingerprint)
         self.interaction = MHCConditionedInteraction(core_len, mhc_len)
         self.backbone = BottleneckTransformer(
@@ -327,6 +389,21 @@ class PaperCALFP(nn.Module):
         m = win_mask.unsqueeze(-1).to(Ftil.dtype)
         g = (Ftil * m).sum(dim=1) / m.sum(dim=1).clamp_min(1.0)
         return g
+
+    def encode_from_x(self, X: torch.Tensor, pep_mask: torch.Tensor,
+                      mhc: torch.Tensor) -> torch.Tensor:
+        """Equations (2) to (10) from a peptide representation supplied
+        directly, so that an attribution method can interpolate in X. The
+        peptide path of equation (1) is skipped; everything after it is
+        identical to encode()."""
+        Y, _ = self.seq_encoder(mhc)
+        Fmat, win_mask = self.interaction(X, Y, pep_mask)
+        if self.use_backbone:
+            Ftil = self.resblock(Fmat + self.backbone(Fmat, win_mask))
+        else:
+            Ftil = self.resblock(Fmat)
+        m = win_mask.unsqueeze(-1).to(Ftil.dtype)
+        return (Ftil * m).sum(dim=1) / m.sum(dim=1).clamp_min(1.0)
 
     def forward(self, pep: torch.Tensor, mhc: torch.Tensor) -> torch.Tensor:
         """Presentation logits, shape (B,). Use BCEWithLogitsLoss."""

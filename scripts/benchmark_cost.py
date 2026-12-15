@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """
-benchmark_cost.py - memory footprint and inference throughput.
+benchmark_cost.py - memory and inference cost.
 
-Measures, for CALFP-MHC and for a matched-capacity one-hot control:
-parameters and checkpoint size, peak memory during a forward pass (CUDA peak
-VRAM where a GPU is present, otherwise peak resident set size), inference
-throughput in pairs per second after warm-up, and training step time.
+A natural question is whether what the 4,263-dimensional representation costs against a
+standard sequence-based architecture. This measures, for CALFP-MHC and for a
+matched-capacity one-hot control:
 
-Run it on the GPU used for training. Figures produced on CPU are resident set
-size, not VRAM, and the script says so.
+  - parameters, and the size of a saved checkpoint
+  - peak memory during a forward pass (CUDA peak VRAM where a GPU is
+    present, otherwise peak resident set size)
+  - inference throughput in peptides per second, after warm-up
+  - training step time
+
+Run it on the GPU you train on; the CPU figures this produces elsewhere are
+not what belongs in the paper.
 
 Usage:
-    python scripts/benchmark_cost.py --input TEST.csv \
+    python scripts/benchmark_cost.py --input data_real/el_test.csv \
         [--batch_sizes 32 64 256] [--device cuda] [--repeats 3]
 """
 import os as _os, sys as _sys

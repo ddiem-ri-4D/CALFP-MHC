@@ -13,7 +13,8 @@ conda env create -f calfp.yaml && conda activate calfp
 bash run_all.sh demo        # synthetic data, verifies the installation
 ```
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the model definition and hyperparameters.
+See [RUNBOOK.md](RUNBOOK.md) for running on real data and
+[ARCHITECTURE.md](ARCHITECTURE.md) for the model definition and hyperparameters.
 
 ---
 

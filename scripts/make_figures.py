@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-make_figures.py - draw the analysis figures from the result tables.
+make_figures.py - regenerate the revision figures from the result tables.
 
 Produces, from CSVs written by the analysis scripts:
 
   ablation_figure.png     component ablation, calibration, inference cost
-  imbalance_figure.png    metric behaviour against class imbalance
+  imbalance_figure.png    ROC-AUC against class imbalance
   calibration_figure.png  reliability curve and score distribution
 
 Inputs, each from the script named beside it:
@@ -14,8 +14,7 @@ Inputs, each from the script named beside it:
   imbalance_sweep.csv                                         imbalance_sweep.py
   reliability_table.csv, calibration_summary.csv              calibrate.py
 
-A figure whose inputs are absent is skipped with a message. The reference arm
-of the ablation panel is read from the DeLong table rather than assumed.
+Figures are skipped, with a message, when their inputs are absent.
 
 Usage:  python scripts/make_figures.py [--indir .] [--outdir .]
 """
@@ -80,11 +79,17 @@ def fig_ablation(indir, outdir):
     a1.scatter(c.auc, yy, s=26, color=col, zorder=3)
     a1.axvline(full, lw=0.8, ls="--", color=GREY, zorder=1)
     a1.set_yticks(yy); a1.set_yticklabels([NAME.get(x, x) for x in c.arm])
+    # significance marks in one column clear of every interval and of the
+    # reference line, so no asterisk collides with the dashed rule
+    star_x = c.hi.max() + 0.006
     for i, arm in enumerate(c.arm):
         if arm in sig:
-            a1.text(c.hi[i] + 0.004, yy[i], sig[arm], fontsize=7, va="center", color="#6B6B6B")
+            a1.text(star_x, yy[i], sig[arm], fontsize=7, va="center", color="#6B6B6B")
     pad = 0.02
-    a1.set_xlim(c.lo.min() - pad, c.hi.max() + pad * 2)
+    a1.set_xlim(c.lo.min() - pad, star_x + 0.022)
+    # the significance column occupies the right of a, and a tick label there
+    # would run into b's first tick label, so keep ticks below the data maximum
+    a1.set_xticks([x for x in a1.get_xticks() if x <= c.auc.max()])
     a1.set_xlabel("ROC-AUC")
     a1.set_title("Component ablation")
     letter(a1, "a", -0.52)
@@ -94,6 +99,7 @@ def fig_ablation(indir, outdir):
     a2.set_yticks(yy); a2.set_yticklabels([])
     a2.set_xlabel("Expected calibration error"); a2.set_title("Calibration")
     letter(a2, "b", -0.10)
+    a2.tick_params(axis="y", length=3)
 
     for lab, mk, co in (("CALFP-MHC (fingerprint)", "o", RED), ("one-hot control", "s", BLUE)):
         s = cost[cost.model == lab].sort_values("batch_size")
@@ -106,7 +112,12 @@ def fig_ablation(indir, outdir):
     a3.set_xlabel("Batch size"); a3.set_ylabel("Pairs per second")
     a3.set_title("Inference cost (CPU)"); a3.legend(fontsize=7, loc="upper right")
     a3.margins(0.08); letter(a3, "c", -0.26)
-    fig.tight_layout(); fig.savefig(f"{outdir}/ablation_figure.png"); plt.close(fig)
+    fig.tight_layout()
+    # a and b show the same six variants on the same rows and differ only in the
+    # quantity on x, so they abut and the row labels are read once, from a
+    b1, b2 = a1.get_position(), a2.get_position()
+    a2.set_position([b1.x1 + 0.012, b2.y0, b2.width + (b2.x0 - b1.x1) - 0.012, b2.height])
+    fig.savefig(f"{outdir}/ablation_figure.png"); plt.close(fig)
     print("  wrote ablation_figure.png")
 
 
@@ -178,6 +189,57 @@ def fig_calibration(indir, outdir, scores=None):
     print("  wrote calibration_figure.png")
 
 
+
+def fig_mutagenesis(indir, outdir):
+    ok, missing = have(indir, "mutagenesis_positions.csv", "mutagenesis_matrix.csv",
+                       "mutagenesis_summary.csv")
+    if not ok:
+        print(f"  skip mutagenesis_figure.png - missing {', '.join(missing)}"); return
+    pos = pd.read_csv(f"{indir}/mutagenesis_positions.csv")
+    mat = pd.read_csv(f"{indir}/mutagenesis_matrix.csv", index_col=0)
+    summ = pd.read_csv(f"{indir}/mutagenesis_summary.csv").iloc[0]
+
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(7.2, 2.9),
+                                 gridspec_kw={"width_ratios": [1, 1.5]})
+    x = pos.position.values
+    col = [RED if f else BLUE for f in pos.is_anchor]
+    a1.bar(x, pos.mean_drop, color=col, zorder=2)
+    a1.errorbar(x, pos.mean_drop, yerr=pos.sd / np.sqrt(pos.n_peptides),
+                fmt="none", ecolor="#4A4A4A", lw=0.8, capsize=2, zorder=3)
+    a1.set_xticks(x); a1.set_xticklabels([f"P{i}" for i in x])
+    a1.set_xlabel("Peptide position"); a1.set_ylabel("Mean score drop")
+    a1.set_title("Substitution effect")
+    a1.margins(y=0.14)
+    # the red bars are the anchors; say so once rather than adding a legend box
+    anc = pos[pos.is_anchor].position.tolist()
+    a1.text(0.97, 0.95, "red = canonical anchor", transform=a1.transAxes,
+            fontsize=7, color=RED, ha="right", va="top")
+    letter(a1, "a", -0.24)
+
+    m = mat.values
+    v = np.abs(m).max()
+    im = a2.imshow(m, cmap="RdBu_r", vmin=-v, vmax=v, aspect="auto")
+    a2.set_xticks(range(len(mat.columns)))
+    a2.set_xticklabels(mat.columns, fontsize=6)
+    a2.set_yticks(range(len(mat.index)))
+    a2.set_yticklabels(mat.index, fontsize=7)
+    for i, lab in enumerate(mat.index):
+        if int(lab[1:]) in anc:
+            a2.get_yticklabels()[i].set_color(RED)
+            a2.get_yticklabels()[i].set_fontweight("bold")
+    a2.set_xlabel("Substituted residue")
+    a2.set_title("Score drop by substitution")
+    cb = fig.colorbar(im, ax=a2, fraction=0.046, pad=0.02)
+    cb.ax.tick_params(labelsize=6)
+    cb.set_label("Mean score drop", fontsize=7)
+    letter(a2, "b", -0.12)
+
+    fig.tight_layout()
+    fig.savefig(f"{outdir}/mutagenesis_figure.png"); plt.close(fig)
+    print(f"  wrote mutagenesis_figure.png  "
+          f"(anchor {summ.mean_drop_anchor:+.4f} vs other {summ.mean_drop_other:+.4f}, "
+          f"p={summ.p_value:.2e})")
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--indir", default=".")
@@ -196,6 +258,7 @@ def main():
         scores = {"score": d[a.score_col].values, "base_rate": float(d.label.mean())}
     fig_ablation(a.indir, a.outdir)
     fig_imbalance(a.indir, a.outdir)
+    fig_mutagenesis(a.indir, a.outdir)
     fig_calibration(a.indir, a.outdir, scores)
     print("\nFigures are written at 400 dpi and 7.2 inches wide, which is a "
           "two-column\nwidth. Open each one and read it at that size before using it.")

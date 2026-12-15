@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 """
-identity_check.py - sequence identity between training and held-out peptides.
+identity_check.py - sequence-identity leakage between splits.
 
-Splitting on exact peptide still allows near-duplicates across the boundary:
-ACDEFGHIK and ACDEFGHIL are different strings that differ at one position.
-This measures, for every held-out peptide, its highest identity to any
-training peptide, and reports the distribution.
+A split grouped by exact peptide still lets near-duplicates cross the
+boundary: ACDEFGHIK in training and ACDEFGHIL in the test set are different
+strings but differ at one position. A natural question is whether identity clustering
+at 90%, which is what this checks.
 
-Identity is ungapped and length-matched: two peptides are compared only when
-they have the same length, and identity is the fraction of agreeing
-positions. For a gapped definition, write the FASTA with --fasta and cluster
-with cd-hit or mmseqs.
+Identity here is ungapped and length-matched: two peptides are compared only
+if they have the same length, and identity is the fraction of positions that
+agree. Peptides of different lengths are never near-duplicates under this
+definition, which is the conventional choice for short MHC ligands and
+avoids imposing an alignment. For a gapped definition, write the FASTA with
+--fasta and run cd-hit or mmseqs instead.
 
 Usage:
-    python scripts/identity_check.py --train TRAIN.csv --test TEST.csv \
-        [--threshold 0.9] [--fasta peptides.fa]
+    python scripts/identity_check.py --train data_real/el_train_fold0.csv \
+        --test data_real/el_test.csv [--threshold 0.9] [--fasta peptides.fa]
 """
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), '..')))
@@ -90,10 +92,10 @@ def main():
         print(f"  cd-hit -i {a.fasta} -o clusters -c {a.threshold} -n 2 -l 5 -d 0")
 
     if over:
-        print("\nRemoving these peptides gives a stricter evaluation; keeping them "
-              "is reasonable\nif stated, since near-duplicate peptides are intrinsic to "
-              "the source databases\nand excluding them changes what the benchmark "
-              "measures.")
+        print("\nReport this number rather than leaving it to the reader. Removing "
+              "these peptides\ngives a stricter evaluation; keeping them is defensible "
+              "if stated, since near-duplicate\npeptides are common in IEDB and "
+              "excluding them changes what the benchmark measures.")
 
 
 if __name__ == "__main__":

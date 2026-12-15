@@ -2,17 +2,18 @@
 """
 make_splits.py - peptide-grouped folds plus a held-out set.
 
-Every pair sharing a peptide goes to the same fold, so no peptide appears on
-both sides of any comparison. A fraction of peptides is held out first and
-used for neither training nor validation; the rest are dealt round-robin into
-the requested number of folds.
+Every pair sharing a peptide goes to the same fold, so no peptide can appear
+on both sides of any comparison. A fraction of peptides is held out first and
+never used for training or validation; the rest are dealt round-robin into
+five folds.
 
-The assignment is a function of the seed, so the same command reproduces the
-same split and the fold files need not be stored.
+The fold files are regenerated from the source CSV rather than distributed,
+because they are five near-copies of the same data. The assignment is a
+function of the seed, so the same command reproduces the same split.
 
 Usage:
-    python scripts/make_splits.py --input LABELS.csv --outdir OUTDIR \
-        [--folds 5] [--test_frac 0.15] [--seed 0]
+    python scripts/make_splits.py --input data_calfp/mhci_all.csv \
+        --outdir data_calfp/mhci [--folds 5] [--test_frac 0.15] [--seed 0]
 """
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), '..')))

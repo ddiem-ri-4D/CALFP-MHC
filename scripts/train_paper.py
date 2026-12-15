@@ -74,13 +74,22 @@ def build_parser():
     p.add_argument('--encoding', choices=['fingerprint', 'onehot'],
                    default='fingerprint',
                    help='Residue representation. "onehot" is the '
-                        'matched-capacity control: a learned embedding of '
-                        'the same width replaces the cheminformatics table.')
+                        'matched-capacity control: a '
+                        'learned embedding of the same width replaces the '
+                        'frozen cheminformatics table.')
     p.add_argument('--trainable_fingerprint', action='store_true',
                    help='Let the cheminformatics table be updated during '
                         'training instead of holding it fixed. Use this to '
                         'separate chemical content from adaptability when '
                         'comparing against --encoding onehot.')
+    p.add_argument('--pe_mode', choices=['add', 'disjoint', 'block'], default='add',
+                   help="How the sinusoidal positional encoding enters the residue "
+                        "representation. 'add' sums it onto every fingerprint bit. "
+                        "'disjoint' writes it into the bits that are constant across "
+                        "all twenty residues, leaving every informative bit purely "
+                        "chemical so that bit-level attribution stays interpretable.")
+    p.add_argument('--pe_width', type=int, default=128,
+                   help="Width of the positional band for --pe_mode block.")
     p.add_argument('--no_backbone', action='store_true',
                    help='Ablation: remove the bottleneck transformer and send '
                         'the MHC-conditioned windows straight to the residual '
@@ -226,6 +235,7 @@ def main():
         dropout=args.dropout, use_positional=not args.no_positional,
         encoding=args.encoding, use_backbone=not args.no_backbone,
         trainable_fingerprint=args.trainable_fingerprint,
+        pe_mode=args.pe_mode, pe_width=args.pe_width,
     ).to(device)
     n_par = sum(p.numel() for p in net.parameters())
     print(f'[config] PaperCALFP  head={args.head} k={args.core_len} d_b={args.model_dim} '
@@ -250,6 +260,7 @@ def main():
     # weights or, worse, loads them into the wrong graph without complaining.
     cfg = dict(encoding=args.encoding, use_backbone=not args.no_backbone,
                trainable_fingerprint=args.trainable_fingerprint,
+               pe_mode=args.pe_mode, pe_width=args.pe_width,
                core_len=args.core_len, model_dim=args.model_dim,
                num_heads=args.num_heads, mlp_hidden=args.mlp_hidden,
                kernel_size=args.kernel_size, conv_channels=args.conv_channels,

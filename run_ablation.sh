@@ -26,15 +26,16 @@ mkdir -p "$OUT"
 
 # Five arms. Each writes paper_<head>_fold<F>_<tag>.params into $OUT.
 #   full        every component, the reference for the others
-#   onehot      learned embedding of the same width replaces the
-#               cheminformatics table, initialised at random
-#   trainable   the same table, updated during training. Against onehot this
-#               is the controlled comparison: identical parameter counts and
-#               architecture, differing only in whether the starting point is
-#               chemical or random
-#   nosupcon    no supervised contrastive pre-training
-#   nope        no sinusoidal positional encoding
-#   nobackbone  no bottleneck transformer
+#   onehot      R2 #2: learned embedding of the same width replaces the frozen
+#               cheminformatics table
+#   trainable   the same table, but updated during training. Against onehot this
+#               is the comparison that matters: identical parameter counts and
+#               identical architecture, differing only in whether the starting
+#               point is chemical or random. The frozen-versus-onehot contrast
+#               cannot separate chemistry from adaptability; this one can.
+#   nosupcon    R1 #2: no supervised contrastive pre-training
+#   nope        R1 #2: no sinusoidal positional encoding
+#   nobackbone  R1 #2: no bottleneck transformer
 
 python scripts/train_paper.py "${COMMON[@]}" --tag full
 python scripts/train_paper.py "${COMMON[@]}" --encoding onehot --tag onehot

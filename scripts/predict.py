@@ -97,6 +97,12 @@ def build_parser() -> argparse.ArgumentParser:
         '--no_crossattn', action='store_true',
         help='Must match the checkpoint.')
     p.add_argument(
+        '--calibrator', default=None,
+        help='JSON calibrator from scripts/recalibrate.py. When given, the '
+             'presentation score is mapped through it so the output reads as '
+             'a calibrated probability. The mapping is monotone and does not '
+             'change the ranking.')
+    p.add_argument(
         '--folds', default=None, metavar='LIST',
         help='Comma-separated fold indices to ensemble, e.g. "0" or "0,1,2,3,4". '
              'Default: every fold found in --params_dir.')
@@ -144,7 +150,7 @@ def _load_paper(params_path, device):
     # them. Loading such a file rebuilds the default architecture, which can
     # silently differ from the one that was trained, so say so rather than
     # returning predictions from the wrong graph.
-    for key, default in (('encoding', 'fingerprint'), ('use_backbone', True)):
+    for key, default in (('encoding', 'fingerprint'), ('use_backbone', True), ('pe_mode', 'add')):
         if key not in cfg:
             print(f"  warning: {os.path.basename(params_path)} records no "
                   f"'{key}'; assuming {default!r}. Retrain if the checkpoint "
@@ -198,6 +204,30 @@ def _load_model(model_cls, params_path: str,
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 
+
+def _apply_calibrator(scores, path):
+    """Map raw presentation scores through a calibrator fitted by
+    scripts/recalibrate.py. The mapping is monotone, so it changes the
+    probabilities without reordering the predictions: ROC-AUC is unchanged
+    and only the numbers read as probabilities move."""
+    import json
+    import numpy as np
+    with open(path) as fh:
+        c = json.load(fh)
+    method = c.get('method')
+    if method == 'platt':
+        z = np.log(np.clip(scores, 1e-6, 1 - 1e-6)
+                   / (1 - np.clip(scores, 1e-6, 1 - 1e-6)))
+        out = 1.0 / (1.0 + np.exp(-(c['a'] * z + c['b'])))
+    elif method == 'isotonic':
+        out = np.interp(scores, np.asarray(c['x']), np.asarray(c['y']))
+    else:
+        raise SystemExit(f"{path}: unknown calibrator method {method!r}")
+    print(f"  applied {method} calibrator from {os.path.basename(path)} "
+          f"(fitted on {c.get('n_fit', '?')} pairs)")
+    return np.clip(out, 0.0, 1.0).astype(np.float32)
+
+
 def main():
     args   = build_parser().parse_args()
     device = torch.device('cuda' if _str_to_bool(args.gpu) else 'cpu')
@@ -234,7 +264,13 @@ def main():
         for params_path in tqdm(ps_paths, desc='PS folds', unit='fold'):
             net = _load_model(CALFP_PS, params_path, device, **model_kw)
             ps_scores += run_presentation_inference(net, loader, device)
-    df['presentation_score'] = ps_scores / len(ps_paths)
+    ps_scores = ps_scores / len(ps_paths)
+    if args.calibrator:
+        if not os.path.isfile(args.calibrator):
+            print(f'[ERROR] Calibrator not found: {args.calibrator}', file=sys.stderr)
+            sys.exit(1)
+        ps_scores = _apply_calibrator(ps_scores, args.calibrator)
+    df['presentation_score'] = ps_scores
 
     # ── Write output ───────────────────────────────────────────────────────
     if run_ba:

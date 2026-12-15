@@ -62,7 +62,7 @@ def build_parser():
     p.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     p.add_argument('--num_workers', type=int, default=4)
     p.add_argument('--seed', type=int, default=0)
-    # ── ABLATION flags: matched-capacity variants ─────────────────────────
+    # ── ABLATION flags (matched-capacity ablations) ──────
     p.add_argument('--no_positional', action='store_true',
                    help='Ablate the additive sinusoidal positional encoding.')
     p.add_argument('--no_selfattn', action='store_true',

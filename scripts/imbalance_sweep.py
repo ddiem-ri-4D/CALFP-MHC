@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 """
-imbalance_sweep.py - metric behaviour as class imbalance varies.
+imbalance_sweep.py - is ROC-AUC invariant to class imbalance?
 
-ROC-AUC is prevalence-invariant when negatives are drawn from the same
-distribution; PR-AUC is not. This measures both as the negative-to-positive
-ratio rises.
+ROC-AUC is prevalence-invariant when negatives are
+drawn from the same distribution, so it cannot fall to chance merely because
+the negative-to-positive ratio rises. This script tests that directly.
 
 The positive sample is held FIXED and only the number of negatives varies.
 That matters: a sweep that resamples both sides is capped by the negatives
-available and, at high ratios, returns the same subset on every draw, giving
-a standard deviation of zero and no information.
+available, and at high ratios it silently returns the same subset every time,
+giving a standard deviation of zero and no information.
+
+If ROC-AUC moves here, the cause is in the pipeline, not in the metric.
 
 Usage:
-    python scripts/imbalance_sweep.py --truth TEST.csv --pred PRED.csv \
-        [--n_pos 80] [--ratios 1 5 10 50 100 200]
+    python scripts/imbalance_sweep.py --truth data_real/el_test.csv \
+        --pred predictions.csv [--n_pos 80] [--ratios 1 5 10 50 100 200]
 """
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), '..')))

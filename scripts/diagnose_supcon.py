@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
 """
-diagnose_supcon.py - diagnostics for a contrastive loss that will not fall.
+diagnose_supcon.py - why supervised contrastive pre-training may not converge.
 
-Reports four things:
+Run this whenever the SupCon loss refuses to fall. It reports four things:
 
   1. log(batch_size - 1), the loss of a batch whose embeddings are all
-     equidistant. A SupCon loss resting on this value means pre-training is
-     not separating the classes, however many epochs it runs.
-  2. How much the fingerprint table varies across the twenty residues: how
-     many bits are constant, and how much variance the leading components
-     carry.
-  3. Mean pairwise cosine between raw inputs and between encoder outputs on a
-     real batch. Inputs that are nearly parallel leave little gradient for a
-     contrastive objective.
+     equidistant. A SupCon loss sitting on this value means pre-training is
+     doing nothing, however many epochs it runs.
+  2. How much the fingerprint table varies across the twenty residues: the
+     number of bits that are constant, and how much variance the leading
+     principal components carry.
+  3. Mean pairwise cosine between raw inputs and between encoder outputs on
+     a real batch. Inputs that are nearly parallel leave contrastive
+     learning very little gradient to work with.
   4. The same cosine after dropping constant bits and centring, which shows
      how much separation the representation could have.
 
 Usage:
-    python scripts/diagnose_supcon.py --val VAL.csv \
-        [--checkpoint CKPT.params] [--batch 256]
+    python scripts/diagnose_supcon.py --val data_real/el_val_fold0.csv \
+        [--checkpoint params_cv/paper_el_fold0__cv.params] [--batch 256]
 """
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), '..')))

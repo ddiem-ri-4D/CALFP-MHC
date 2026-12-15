@@ -248,7 +248,8 @@ if __name__ == "__main__":
 #
 # Under heavy class imbalance a model can rank well and still be badly
 # calibrated, so a probability of 0.9 need not mean a 90% chance of binding.
-# Discrimination (ROC-AUC, PR-AUC) and calibration are separate properties.
+# Discrimination (ROC-AUC, PR-AUC) and calibration are separate properties
+# and both belong in the results.
 # ---------------------------------------------------------------------------
 
 def expected_calibration_error(y_true, y_prob, n_bins=10, strategy="uniform"):

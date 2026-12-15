@@ -1,18 +1,29 @@
 #!/usr/bin/env python3
 """
-convert_calfp_parquet.py - parquet training files to peptide,allele,label CSV.
+convert_calfp_parquet.py - turn the released CALFP training parquet files into
+the peptide,allele,label CSV the training scripts read.
 
-Class I needs the allele string canonicalised: the files write HLA-B27:02
-where the pseudo-sequence library writes HLA-B*27:02. Class II needs the HLA-
-prefix added.
+Class I (calfp_mhci.parquet / EL_TRAIN_SET_01.parquet) needs only the allele
+string canonicalised: the files write HLA-B27:02 where the pseudo-sequence
+library writes HLA-B*27:02. After that every allele resolves, and the MHC
+column carried in the file agrees with the library for all of them.
 
-Allele names that do not resolve against the library are reported and their
-rows are left out rather than guessed, since a name that cannot be resolved
-cannot be given a pseudo-sequence.
+Class II (train_final.parquet) needs only the HLA- prefix. Its allele names
+are valid nomenclature and all of them resolve.
+
+An older file, calfp_mhcii.parquet, does not convert cleanly: its DQ and DP
+alleles are written as DQA*10:10/DQB*10:30, which is not valid nomenclature.
+The gene digit is missing (the genes are DQA1 and DQB1) and each allele field
+has lost its last digit, the pattern a five-digit NetMHCIIpan code such as
+DQA10101 makes when read as two two-digit fields with the last digit
+discarded. Each such name then matches a family of real alleles rather than
+one, and the right member cannot be recovered from the file. This script
+refuses those rows rather than guessing, so if you see them, use the newer
+file instead.
 
 Usage:
-    python scripts/convert_calfp_parquet.py --mhci MHCI.parquet \
-        [--mhcii MHCII.parquet] --outdir data_calfp
+    python scripts/convert_calfp_parquet.py --mhci calfp_mhci.parquet \
+        --outdir data_calfp [--mhcii calfp_mhcii.parquet]
 """
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), '..')))

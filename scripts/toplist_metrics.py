@@ -2,22 +2,25 @@
 """
 toplist_metrics.py - precision and enrichment at the top of the ranked list.
 
-ROC-AUC does not change with prevalence, so it says nothing about behaviour
-in a screen where binders are rare. This reports what a user sees: how many
-of the top-ranked candidates are real, and how much better that is than
-picking at random.
+ROC-AUC does not move with prevalence, so it cannot say how a model behaves in
+a screen where binders are rare. This reports what a user actually experiences:
+how many of the top-ranked candidates are real, and how much better that is
+than picking at random.
 
-Precision at a fixed depth is not comparable across studies, because it moves
-with the positive-to-negative ratio of the evaluation set. A precision of
-0.99 on a balanced set and 0.02 on a 1-in-1000 screen can come from the same
-model. Enrichment over random selection is the figure that transfers, so the
-script sweeps prevalence rather than reporting one number: positives are
-subsampled against the full negative pool while the model and its scores stay
-fixed.
+Precision at a fixed depth is NOT comparable across studies, because it rises
+and falls with the positive-to-negative ratio of the evaluation set. A
+precision of 0.99 on a balanced set and one of 0.02 on a 1-in-1000 screen can
+come from the same model. Enrichment over random selection is the figure that
+transfers, and it is what this script leads with.
+
+The script therefore sweeps prevalence rather than reporting one number:
+positives are subsampled against the full negative pool so that the ratio
+varies while the model and its scores do not.
 
 Usage:
-    python scripts/toplist_metrics.py --truth TEST.csv --pred PRED.csv \
-        [--prevalences 0.5 0.1 0.01 0.001] [--depths 0.005 0.02]
+    python scripts/toplist_metrics.py --truth data_calfp/mhci/test.csv \
+        --pred predictions.csv [--prevalences 0.5 0.1 0.01 0.001] \
+        [--depths 0.005 0.02] [--draws 20]
 """
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), '..')))

@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """
-fingerprint_rank.py - rank and redundancy of the residue fingerprint table.
+fingerprint_rank.py - the rank of the residue fingerprint table.
 
-Each of the twenty canonical amino acids maps to one fixed vector, so the
-lookup table is a 20 x FP_DIM matrix whose rank is bounded by 20. This
-reports the numerical rank, the rank after centring, the singular spectrum,
-how many bits are constant across the alphabet, and how many components are
-needed to reach a given share of the variance.
+A natural question is whether mapping twenty canonical amino acids to static
+4,263-dimensional vectors gives a lookup table whose rank cannot exceed 20.
+That is correct, and this script reports the exact figure rather than
+arguing about it: the numerical rank, the singular spectrum, how many bits
+are constant across the alphabet, and how many dimensions are needed to
+reconstruct the table to a given tolerance.
 
-The bound applies to the table itself, before positional encoding is added,
-before the MHC-conditioned product is formed and before any fine-tuning.
+The rank bound is a property of any fixed per-residue encoding, one-hot
+included, and says nothing on its own about whether the representation is
+useful; what it does bound is the number of linearly independent directions
+available before positional encoding and the MHC-conditioned product.
 
 Usage:  python scripts/fingerprint_rank.py [--tol 1e-10]
 """
@@ -56,9 +59,9 @@ def main():
     off = ~np.eye(20, dtype=bool)
     print(f"\npairwise cosine between residues: mean {(U@U.T)[off].mean():.4f}, "
           f"min {(U@U.T)[off].min():.4f}, max {(U@U.T)[off].max():.4f}")
-    print(f"\nThe table occupies {FP_DIM:,} dimensions but spans at most "
-          f"{T.shape[0]}, and {const:,} of those\ncolumns are constant across the "
-          "alphabet.")
+    print("\nThe table is stored in 4,263 dimensions but spans at most 20, and "
+          f"{const:,} of those\ncolumns carry no information at all. Reporting "
+          "this directly is stronger than\nleaving the reader to compute it.")
 
 
 if __name__ == "__main__":

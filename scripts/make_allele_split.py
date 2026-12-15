@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
 """
-make_allele_split.py - split with whole alleles held out.
+make_allele_split.py - held-out-allele split.
 
-A peptide-level split lets the model see every allele during training, so it
-measures interpolation across peptides. Holding out whole alleles measures
-generalisation to an allele never seen, which is what a pan-allelic model
-claims. No allele in the held-out file appears anywhere in training.
+A peptide-level split still lets the model see every allele during training,
+so it measures interpolation across peptides, not generalisation to an
+unseen allele. A natural question is whether allele-level splits as well. This script
+holds out whole alleles: no allele in the test file appears anywhere in
+training.
 
-Held-out alleles are drawn across the frequency range by default. Pair counts
-are skewed, so holding out the rarest first leaves few alleles in training;
+Held-out alleles are drawn across the frequency range by default. Pair
+counts are very skewed here (1 to 12,157 pairs per allele), so holding out
+the rarest first would leave only a couple of dozen alleles in training;
 pass --by_rarity if that is what you want.
 
-Peptides may recur across these files by construction. Use this split
-alongside the peptide-grouped one, not instead of it.
-
 Usage:
-    python scripts/make_allele_split.py --input LABELS.csv --outdir OUTDIR \
-        [--test_frac 0.15] [--val_frac 0.15]
+    python scripts/make_allele_split.py --input data_real/el_test.csv \
+        --extra data_real/el_train_fold0.csv --outdir data_real/allele_split \
+        --test_frac 0.15
 """
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), '..')))
