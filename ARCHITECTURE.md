@@ -110,10 +110,6 @@ trains end-to-end. `--unfreeze_encoder` forces end-to-end training otherwise.
 conda cannot parse, and omitted rdkit, scikit-learn, tqdm and pyarrow. `run.sh`
 invoked `predict.py` from the repository root rather than `scripts/`.
 
-**Checkpoints.** The `.params` files distributed at fe682d0 belong to an earlier
-architecture and do not load. They are not included here; retrain before
-distributing checkpoints.
-
 ---
 
 ## Differences between `encoder.py` and the Methods equations
