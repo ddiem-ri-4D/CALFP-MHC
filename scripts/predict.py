@@ -69,8 +69,9 @@ def build_parser() -> argparse.ArgumentParser:
         '--output', required=True, metavar='FILE',
         help='Output CSV file path.')
     p.add_argument(
-        '--gpu', default='False', metavar='BOOL',
-        help='Use GPU for inference: True or False  (default: False).')
+        '--gpu', default='auto', metavar='BOOL',
+        help='Use GPU for inference: True, False or auto  (default: auto, '
+             'which uses a GPU when torch reports one and the CPU otherwise).')
     p.add_argument(
         '--params_dir', default=None, metavar='DIR',
         help='Directory holding the checkpoints (default: <repo>/params).')
@@ -230,7 +231,15 @@ def _apply_calibrator(scores, path):
 
 def main():
     args   = build_parser().parse_args()
-    device = torch.device('cuda' if _str_to_bool(args.gpu) else 'cpu')
+    if str(args.gpu).lower() == 'auto':
+        use_gpu = torch.cuda.is_available()
+    else:
+        use_gpu = _str_to_bool(args.gpu)
+        if use_gpu and not torch.cuda.is_available():
+            print('[WARNING] --gpu True but torch.cuda.is_available() is False; '
+                  'scoring on the CPU instead.')
+            use_gpu = False
+    device = torch.device('cuda' if use_gpu else 'cpu')
 
     repo_root    = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
     hla_lib_path = os.path.join(repo_root, 'resources', 'HLA_library.csv')

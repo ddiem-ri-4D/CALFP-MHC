@@ -127,9 +127,13 @@ def main():
                   f"{r['ms_per_pair']:>6.3f} ms/pair  peak {r['fwd_peak_mb']:>7.1f} MB  "
                   f"step {r['train_step_ms']:>6.1f} ms")
 
-    df = pd.DataFrame(rows)[["batch_size", "model", "params", "checkpoint_mb",
-                             "pairs_per_s", "ms_per_pair", "fwd_peak_mb",
-                             "train_peak_mb", "train_step_ms"]]
+    # record the device: the figure's title is read from this column, and a
+    # throughput table that does not say what it ran on cannot be interpreted
+    for r in rows:
+        r["device"] = dev.type
+    df = pd.DataFrame(rows)[["batch_size", "model", "device", "params",
+                             "checkpoint_mb", "pairs_per_s", "ms_per_pair",
+                             "fwd_peak_mb", "train_peak_mb", "train_step_ms"]]
     df.to_csv(a.out, index=False)
     print(f"\nWrote {a.out}")
     if dev.type != "cuda":

@@ -104,7 +104,26 @@ def main():
     pep = torch.stack([encode_sequence(p, PEP_MAX_LEN) for p in df['peptide']])
     mhc = torch.stack([encode_sequence(lib[al], MHC_PSEUDO_LEN)
                        for al in df['allele']])
-    y = df['label'].astype(int).to_numpy()
+    raw_y = df['label'].astype(float).to_numpy()
+    # A continuous affinity target must not be cast with astype(int), which
+    # truncates toward zero: every pair below 1.0 would be counted negative and
+    # only the rows clipped at the strongest end would be positive. The
+    # affinity head is scored against the 500 nM binder convention instead, and
+    # the continuous metrics are reported beside it.
+    binary = set(np.unique(raw_y)) <= {0.0, 1.0}
+    if binary:
+        y = raw_y.astype(int)
+        y_cont = None
+    else:
+        # y = 1 - log10(IC50)/log10(50000), so 500 nM is this value
+        BINDER = 1.0 - np.log10(500.0) / np.log10(50000.0)
+        y = (raw_y >= BINDER).astype(int)
+        y_cont = raw_y
+        print(f'[label] continuous target detected (range '
+              f'{raw_y.min():.3f}-{raw_y.max():.3f}); binarised at the 500 nM '
+              f'convention, label >= {BINDER:.4f}: '
+              f'{int(y.sum()):,} of {len(y):,} pairs are binders '
+              f'({y.mean():.4f}).')
     device = torch.device(a.device)
 
     scores = {}
@@ -112,7 +131,22 @@ def main():
         v = parse_variant(spec)
         path = v['ckpt'] if os.path.isabs(v['ckpt']) or os.path.isfile(v['ckpt']) \
             else os.path.join(a.params_dir, v['ckpt'])
-        print(f"[{v['name']}] {path}  {v['kw']}")
+        # For --arch paper the model is rebuilt from the checkpoint's own config,
+        # so printing v['kw'] here advertised settings that were never used and
+        # could read as though every arm had been evaluated identically.
+        if a.arch == 'paper':
+            _ck = torch.load(path, map_location='cpu', weights_only=False)
+            _cfg = _ck.get('config', {}) if isinstance(_ck, dict) else {}
+            print(f"[{v['name']}] {path}")
+            print(f"    config from checkpoint: "
+                  f"encoding={_cfg.get('encoding')} "
+                  f"positional={_cfg.get('use_positional')} "
+                  f"backbone={_cfg.get('use_backbone')} "
+                  f"trainable_fp={_cfg.get('trainable_fingerprint')} "
+                  f"pe_mode={_cfg.get('pe_mode', 'add')}")
+            del _ck
+        else:
+            print(f"[{v['name']}] {path}  {v['kw']}")
         scores[v['name']] = score(path, v['kw'], pep, mhc, device,
                                   arch=a.arch, head=a.head)
 
@@ -132,8 +166,27 @@ def main():
 
     res['per_model'].to_csv(f'{a.out_prefix}_metrics.csv', index=False)
     res['pairwise'].to_csv(f'{a.out_prefix}_delong.csv', index=False)
-    pd.DataFrame({'peptide': df['peptide'], 'allele': df['allele'],
-                  'label': y, **scores}).to_csv(
+    if y_cont is not None:
+        from scipy.stats import pearsonr, spearmanr
+        print('\n== affinity head, continuous target ==')
+        reg = []
+        for name, s in scores.items():
+            s = np.asarray(s, float)
+            r = pearsonr(y_cont, s)[0]
+            rho = spearmanr(y_cont, s)[0]
+            rmse = float(np.sqrt(np.mean((y_cont - s) ** 2)))
+            reg.append({'model': name, 'pearson_r': r, 'spearman_rho': rho,
+                        'rmse': rmse, 'n': len(s)})
+            print(f'  {name:12s} Pearson r {r:.4f}  Spearman rho {rho:.4f}  '
+                  f'RMSE {rmse:.4f}  n {len(s):,}')
+        print('  Report these beside ROC-AUC: a regression head is not fully '
+              'described by a thresholded metric.')
+        pd.DataFrame(reg).to_csv(f'{a.out_prefix}_regression.csv', index=False)
+
+    cols = {'peptide': df['peptide'], 'allele': df['allele'], 'label': y}
+    if y_cont is not None:
+        cols['target'] = y_cont      # the continuous value behind the binary label
+    pd.DataFrame({**cols, **scores}).to_csv(
         f'{a.out_prefix}_scores.csv', index=False)
     print(f'\nWrote {a.out_prefix}_metrics.csv, {a.out_prefix}_delong.csv and '
           f'{a.out_prefix}_scores.csv')

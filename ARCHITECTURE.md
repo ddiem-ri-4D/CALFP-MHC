@@ -38,7 +38,7 @@ which is discarded after stage 1.
 
 ### Verification
 
-`smoke_test.sh` asserts that the `unfold`-based implementation of equation (3)
+`verify_install.sh` asserts that the `unfold`-based implementation of equation (3)
 matches a literal `for t: for j: acc += X[t+j] * C[j]` summation, with a maximum
 absolute difference of 9.5e-07 in float32.
 
@@ -109,6 +109,10 @@ trains end-to-end. `--unfreeze_encoder` forces end-to-end training otherwise.
 **Environment.** `calfp.yaml` specified `python=3.8.x` and `pytorch=1.1x`, which
 conda cannot parse, and omitted rdkit, scikit-learn, tqdm and pyarrow. `run.sh`
 invoked `predict.py` from the repository root rather than `scripts/`.
+
+**Checkpoints.** The `.params` files distributed at fe682d0 belong to an earlier
+architecture and do not load. They are not included here; retrain before
+distributing checkpoints.
 
 ---
 

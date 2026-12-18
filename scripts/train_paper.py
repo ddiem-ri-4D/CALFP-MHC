@@ -224,7 +224,35 @@ def stage2_finetune(net, tr, va, args, device):
 def main():
     args = build_parser().parse_args()
     torch.manual_seed(args.seed)
+
+    # Falling back to CPU without saying so turns a two-hour job into a
+    # multi-day one that still looks like it is working, so say which device
+    # was chosen and why, and stop outright when a GPU was asked for and is
+    # not usable.
+    if args.device.startswith('cuda') and not torch.cuda.is_available():
+        built = torch.version.cuda
+        msg = ["ERROR: --device cuda was requested but torch.cuda.is_available() is False.",
+               f"  torch {torch.__version__}, built for CUDA {built}"]
+        if built is None:
+            msg.append("  This is a CPU-only build of torch. Install a CUDA build.")
+        else:
+            msg.append("  Usually the driver on this node is older than the CUDA version")
+            msg.append("  this torch was built against. Check `nvidia-smi` for the driver's")
+            msg.append("  CUDA version and install a torch built for that version or older,")
+            msg.append("  for example:")
+            msg.append("    pip install --force-reinstall torch \\")
+            msg.append("        --index-url https://download.pytorch.org/whl/cu121")
+        msg.append("  To train on CPU on purpose, pass --device cpu. Expect it to be")
+        msg.append("  roughly two orders of magnitude slower.")
+        raise SystemExit("\n".join(msg))
+
     device = torch.device(args.device)
+    if device.type == 'cuda':
+        print(f'[device] {torch.cuda.get_device_name(device)}  '
+              f'torch {torch.__version__} / CUDA {torch.version.cuda}')
+    else:
+        print(f'[device] CPU, torch {torch.__version__}  '
+              f'(training on CPU is far slower; this is only sensible for a smoke test)')
     os.makedirs(args.output_dir, exist_ok=True)
 
     tr, va = make_loaders(args)

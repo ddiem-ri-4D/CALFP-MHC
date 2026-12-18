@@ -23,7 +23,7 @@ against `CALFP_Figure2_nature_dual.drawio` and the Methods equations.
 | Figure says | Code |
 |---|---|
 | `C = W_g Y`, `W_g ∈ R^(k×34)` | `MHCConditionedInteraction.W_g`, shape `(core_len, mhc_len)` |
-| `F_t = Σ_{j=1..k} X_{t+j−1} ⊙ C_j` | same class, `unfold` implementation; `smoke_test.sh` asserts it equals the literal summation to 9.5e-07 |
+| `F_t = Σ_{j=1..k} X_{t+j−1} ⊙ C_j` | same class, `unfold` implementation; `verify_install.sh` asserts it equals the literal summation to 9.5e-07 |
 | sliding windows of length k | `--core_len`, default 9 |
 
 ## d — Backbone and training

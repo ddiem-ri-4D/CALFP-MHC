@@ -204,7 +204,7 @@ class MHCConditionedInteraction(nn.Module):
     F_t is then the element-wise product of each length-k peptide window with
     that kernel, summed over the window. Implemented with unfold rather than a
     Python loop; equivalence to the literal summation is asserted in
-    smoke_test.sh.
+    verify_install.sh.
     """
 
     def __init__(self, core_len: int = 9, mhc_len: int = 34):

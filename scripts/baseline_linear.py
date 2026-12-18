@@ -16,7 +16,7 @@ Usage:
         --train data_real/el_train_fold0.csv \
         --test  data_real/el_test.csv \
         [--sizes 7000 20000 50000 0]      # 0 means the whole training file
-        [--informative_only] [--out baseline_scaling.csv]
+        [--all_bits] [--out baseline_scaling.csv]
 """
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.abspath(_os.path.join(_os.path.dirname(__file__), '..')))
@@ -45,9 +45,27 @@ def build_table(informative_only):
 
 
 def featurise(df, T, lib):
-    pep = np.stack([T[[IDX[c] for c in p if c in IDX]].mean(0) for p in df.peptide])
-    mhc = np.stack([T[[IDX[c] for c in str(lib[a]) if c in IDX]].mean(0) for a in df.allele])
-    return np.hstack([pep, mhc])
+    """Mean fingerprint over the peptide's and the allele's residues.
+
+    Written into one preallocated float32 array. np.stack twice and then
+    np.hstack held three copies of a matrix that is tens of gigabytes on the
+    class II training pool, which is what the OOM killer was reacting to.
+    float32 is ample: the features are means of 0/1 bits over at most 34
+    residues, so every value is a small multiple of 1/34.
+    """
+    d = T.shape[1]
+    X = np.empty((len(df), 2 * d), dtype=np.float32)
+    mhc_cache = {}
+    for i, (pep_s, al) in enumerate(zip(df.peptide.to_numpy(), df.allele.to_numpy())):
+        idx = [IDX[c] for c in pep_s if c in IDX]
+        X[i, :d] = T[idx].mean(0)
+        v = mhc_cache.get(al)
+        if v is None:
+            jdx = [IDX[c] for c in str(lib[al]) if c in IDX]
+            v = T[jdx].mean(0).astype(np.float32)
+            mhc_cache[al] = v          # a few hundred alleles, reused constantly
+        X[i, d:] = v
+    return X
 
 
 def main():
@@ -56,14 +74,21 @@ def main():
     ap.add_argument("--test", required=True)
     ap.add_argument("--hla_lib", default="resources/HLA_library.csv")
     ap.add_argument("--sizes", type=int, nargs="+", default=[0])
-    ap.add_argument("--informative_only", action="store_true")
+    ap.add_argument("--all_bits", action="store_true",
+                    help="keep the fingerprint bits that are constant across "
+                         "residues. They are mathematically inert - a bit with "
+                         "the same value in all 21 residues gives every row the "
+                         "same mean, so the column has zero variance and the "
+                         "scaler zeroes it - and they are three quarters of the "
+                         "table, so keeping them costs 4x the memory for "
+                         "nothing. Only for checking that claim.")
     ap.add_argument("--C", type=float, default=1.0)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default="baseline_scaling.csv")
     a = ap.parse_args()
 
     lib = load_hla_library(a.hla_lib)
-    T = build_table(a.informative_only)
+    T = build_table(not a.all_bits)
     full = pd.read_csv(a.train)
     test = pd.read_csv(a.test)
     Xte, yte = featurise(test, T, lib), test.label.values.astype(int)
@@ -74,7 +99,7 @@ def main():
     for n in a.sizes:
         sub = full if (n == 0 or n >= len(full)) else full.sample(n, random_state=a.seed)
         t0 = time.time()
-        clf = make_pipeline(StandardScaler(),
+        clf = make_pipeline(StandardScaler(copy=False),
                             LogisticRegression(max_iter=3000, C=a.C))
         clf.fit(featurise(sub, T, lib), sub.label.values.astype(int))
         s = clf.predict_proba(Xte)[:, 1]

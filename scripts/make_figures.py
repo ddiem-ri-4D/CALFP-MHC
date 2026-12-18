@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-make_figures.py - regenerate the revision figures from the result tables.
+make_figures.py - regenerate every analysis figure from the result tables.
 
 Produces, from CSVs written by the analysis scripts:
 
@@ -30,7 +30,10 @@ import matplotlib.pyplot as plt
 BLUE, RED, GREEN, GREY = "#3C5488", "#E64B35", "#00A087", "#9A9A9A"
 NAME = {"onehot": "Learned embedding", "full": "Full model",
         "nosupcon": "No contrastive", "nobackbone": "No transformer",
-        "nope": "No positional", "trainable": "Trainable fingerprint"}
+        "nope": "No positional", "trainable": "Trainable fingerprint",
+        # without these two the seven-arm figure prints the raw tags beside
+        # prose labels, which reads as a mistake
+        "e2e": "End-to-end stage 2", "frozenfp": "Frozen fingerprint"}
 
 
 def style():
@@ -54,18 +57,45 @@ def have(indir, *names):
 
 
 def fig_ablation(indir, outdir):
-    ok, missing = have(indir, "ablation_ci.csv", "ablation_metrics.csv",
-                       "ablation_delong.csv", "cost_benchmark.csv")
+    ok, missing = have(indir, "ablation_metrics.csv", "ablation_delong.csv",
+                       "cost_benchmark.csv")
     if not ok:
         print(f"  skip ablation_figure.png - missing {', '.join(missing)}"); return
-    ci = pd.read_csv(f"{indir}/ablation_ci.csv")
-    met = pd.read_csv(f"{indir}/ablation_metrics.csv")
+    met_raw = pd.read_csv(f"{indir}/ablation_metrics.csv")
     dl = pd.read_csv(f"{indir}/ablation_delong.csv")
     cost = pd.read_csv(f"{indir}/cost_benchmark.csv")
+
+    # evaluate.py writes the intervals into ablation_metrics.csv under its own
+    # column names. Build the frame the panels need from whichever file is
+    # present, so the figure follows the pipeline rather than a stale layout.
+    if os.path.exists(f"{indir}/ablation_ci.csv"):
+        ci = pd.read_csv(f"{indir}/ablation_ci.csv")
+    else:
+        ci = met_raw.rename(columns={"model": "arm", "roc_auc": "auc",
+                                     "roc_auc_lo": "lo", "roc_auc_hi": "hi"})[
+            ["arm", "auc", "lo", "hi"]]
+    met = met_raw.rename(columns={"model": "arm"})
+    if "ece" not in met.columns:
+        # expected calibration error is not in evaluate.py's table; compute it
+        # per arm from the per-variant scores it writes alongside.
+        spath = f"{indir}/ablation_scores.csv"
+        if not os.path.exists(spath):
+            print("  skip ablation_figure.png - need ablation_scores.csv to get "
+                  "the calibration error per arm"); return
+        sc = pd.read_csv(spath)
+        import calfp_stats as _cs
+        met = met.assign(ece=[
+            _cs.expected_calibration_error(sc.label.values, sc[a].values)[0]
+            if a in sc.columns else float("nan") for a in met.arm])
+
     # The reference arm is whatever the DeLong file compared everything against,
     # so the figure follows the analysis instead of assuming a fixed baseline.
-    ref = dl.comparison.iloc[0].split(" vs ")[0].strip()
-    sig = dict(zip(dl.comparison.str.split(" vs ").str[-1].str.strip(), dl.signif))
+    if "comparison" in dl.columns:
+        ref = dl.comparison.iloc[0].split(" vs ")[0].strip()
+        sig = dict(zip(dl.comparison.str.split(" vs ").str[-1].str.strip(), dl.signif))
+    else:
+        ref = str(dl.model_a.iloc[0]).strip()
+        sig = dict(zip(dl.model_b.astype(str).str.strip(), dl.signif))
     if ref not in set(ci.arm):
         raise SystemExit(f"ablation_delong.csv compares against {ref!r}, which is not "
                          f"in ablation_ci.csv ({sorted(ci.arm)})")
@@ -91,7 +121,7 @@ def fig_ablation(indir, outdir):
     # would run into b's first tick label, so keep ticks below the data maximum
     a1.set_xticks([x for x in a1.get_xticks() if x <= c.auc.max()])
     a1.set_xlabel("ROC-AUC")
-    a1.set_title("Component ablation")
+    a1.set_title("Ablation")        # short: a and b abut, see below
     letter(a1, "a", -0.52)
 
     m = met.set_index("arm").loc[list(c.arm)]
@@ -110,7 +140,13 @@ def fig_ablation(indir, outdir):
     a3.set_xticks(sorted(cost.batch_size.unique()))
     a3.set_xticklabels([str(b) for b in sorted(cost.batch_size.unique())])
     a3.set_xlabel("Batch size"); a3.set_ylabel("Pairs per second")
-    a3.set_title("Inference cost (CPU)"); a3.legend(fontsize=7, loc="upper right")
+    dev = "GPU"
+    if "device" in cost.columns and len(cost):
+        d = str(cost.device.iloc[0]).lower()
+        dev = "GPU" if d.startswith("cuda") else "CPU"
+    a3.set_title(f"Inference cost ({dev})")
+    # upper right puts the key on top of both curves, which rise to the right
+    a3.legend(fontsize=7, loc="lower right")
     a3.margins(0.08); letter(a3, "c", -0.26)
     fig.tight_layout()
     # a and b show the same six variants on the same rows and differ only in the
